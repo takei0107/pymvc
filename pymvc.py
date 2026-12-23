@@ -1,6 +1,6 @@
-from urllib.request import Request
-from urllib.parse import urlsplit
 from email.message import Message
+from urllib.parse import urlsplit
+from urllib.request import Request
 
 
 class HTTPException(Exception):
@@ -33,7 +33,7 @@ class InternalServerErrorException(HTTPException):
         super().__init__(500, 'Internal Server Error', detail)
 
 
-class MethodDispatcher():
+class MethodDispatcher:
     def __init__(self, instance: any):
         self.__instance = instance
 
@@ -43,11 +43,31 @@ class MethodDispatcher():
 
 
 class HTTPRequest(Request):
-    def __init__(self, url: str, data=None, headers={}, origin_req_host=None, unverifiable=False, method=None, client_address:tuple[str, int]=None):
-        super().__init__(url, data, headers, origin_req_host, unverifiable, method)
+    def __init__(
+        self,
+        url: str,
+        data=None,
+        headers: dict | None = None,
+        origin_req_host: str | None = None,
+        unverifiable: bool = False,
+        method: str | None = None,
+        client_address: tuple[str, int] | None = None,
+    ):
+        super().__init__(
+            url,
+            data,
+            headers if headers is not None else {},
+            origin_req_host,
+            unverifiable,
+            method,
+        )
         self.__parse_url()
-        self.__client_host = client_address[0] if client_address is not None else None
-        self.__client_port = client_address[1] if client_address is not None else None
+        self.__client_host = (
+            client_address[0] if client_address is not None else None
+        )
+        self.__client_port = (
+            client_address[1] if client_address is not None else None
+        )
 
     def __parse_url(self):
         result = urlsplit(self.get_full_url())
@@ -82,12 +102,29 @@ class HTTPRequest(Request):
 
 
 class PyMVCHTTPRequest(HTTPRequest):
-    def __init__(self, url: str, data=None, headers={}, origin_req_host=None, unverifiable=False, method=None, client_address: tuple[str, int] = None):
-        super().__init__(url, data, headers, origin_req_host, unverifiable, method, client_address)
+    def __init__(
+        self,
+        url: str,
+        data=None,
+        headers: dict | None = None,
+        origin_req_host=None,
+        unverifiable=False,
+        method=None,
+        client_address: tuple[str, int] | None = None,
+    ):
+        super().__init__(
+            url,
+            data,
+            headers if headers is not None else {},
+            origin_req_host,
+            unverifiable,
+            method,
+            client_address,
+        )
 
 
-class PyMVCHTTPResponse():
-    def __init__(self, code: int, phrase: str, data=None, headers={}):
+class PyMVCHTTPResponse:
+    def __init__(self, code: int, phrase: str, data=None, headers: dict | None=None):
         self.__code = code
         self.__phrase = phrase
         self.__data = data
@@ -118,17 +155,17 @@ class PyMVCHTTPResponse():
 
 class RouteNotExistException(Exception):
     def __init__(self, http_method: str, path: str):
-        super().__init__(f'route of {http_method}:{path} doesn\'t exist')
+        super().__init__(f"route of {http_method}:{path} doesn't exist")
 
 
-class Router():
+class Router:
     def __init__(self):
         self.__routes: dict[str, dict[str, tuple[object, str]]] = {
-                'GET': {},
-                'POST': {},
-                'PUT': {},
-                'DELETE': {}
-                }
+            'GET': {},
+            'POST': {},
+            'PUT': {},
+            'DELETE': {},
+        }
 
     def register(self, http_method: str, path: str, route: tuple[object, str]):
         table = self.__routes[http_method]
@@ -149,7 +186,7 @@ class Router():
         return tpl
 
 
-class PyMVCHTTPRequestHandler():
+class PyMVCHTTPRequestHandler:
     def __init__(self, router: Router):
         self.__router = router
 
@@ -165,16 +202,19 @@ class PyMVCHTTPRequestHandler():
             response_body = html.encode('utf-8')
             content_length = len(response_body)
 
-            return PyMVCHTTPResponse(200, 'OK', response_body, {
-                'Content-Length': f'{content_length}'
-                })
+            return PyMVCHTTPResponse(
+                200,
+                'OK',
+                response_body,
+                {'Content-Length': f'{content_length}'},
+            )
         except RouteNotExistException as e:
             raise NotFoundException(str(e))
         except Exception as e:
             raise InternalServerErrorException(str(e))
 
 
-class View():
+class View:
     def __init__(self, renderer: callable, data: [dict[str, any]]):
         self.__renderer = renderer
         self.__data = data
@@ -185,11 +225,9 @@ class View():
 
 def get(path: str = ''):
     def decorator(func):
-        func._route = {
-                'path': path,
-                'http_method': 'GET'
-                }
+        func._route = {'path': path, 'http_method': 'GET'}
         return func
+
     return decorator
 
 
@@ -206,10 +244,11 @@ def controller(base_path: str = ''):
 
         cls._routes = routes
         return cls
+
     return decorator
 
 
-class Module():
+class Module:
     def imports(self) -> list['Module']:
         return []
 
@@ -217,7 +256,7 @@ class Module():
         return []
 
 
-class PyMVCApplication():
+class PyMVCApplication:
     def __init__(self, module: Module):
         self.__module = module
         self.__router = Router()

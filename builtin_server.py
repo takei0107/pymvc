@@ -1,16 +1,19 @@
-from http.server import HTTPServer, BaseHTTPRequestHandler
-
-from pymvc import PyMVCApplication
-from pymvc import PyMVCHTTPRequest, PyMVCHTTPResponse, PyMVCHTTPRequestHandler
-from pymvc import HTTPException
-
+import traceback
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urljoin
 
-import traceback
+from pymvc import (
+    HTTPException,
+    PyMVCApplication,
+    PyMVCHTTPRequest,
+    PyMVCHTTPRequestHandler,
+    PyMVCHTTPResponse,
+)
+
 
 class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
     def __getPyMVCHTTPRequestHandler(self) -> PyMVCHTTPRequestHandler:
-        return getattr(BuiltInServerHTTPRequestHandler, '_handler')
+        return BuiltInServerHTTPRequestHandler._handler
 
     def __read_data(self, content_length: int) -> bytearray:
         data = bytearray(content_length)
@@ -29,7 +32,13 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
 
         url = self.__build_url()
 
-        return PyMVCHTTPRequest(url, data, dict(self.headers.items()), method=self.command, client_address=self.client_address)
+        return PyMVCHTTPRequest(
+            url,
+            data,
+            dict(self.headers.items()),
+            method=self.command,
+            client_address=self.client_address,
+        )
 
     def __handleRequest(self, req: PyMVCHTTPRequest):
         req_handler = self.__getPyMVCHTTPRequestHandler()
@@ -40,10 +49,14 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
         try:
             self.__handleRequest(self.__create_request())
         except HTTPException as e:
-            self.log_error(f'HTTPException has occure. detail={e.detail} traceback={traceback.format_exc()}')
+            self.log_error(
+                f'HTTPException has occure. detail={e.detail} traceback={traceback.format_exc()}'
+            )
             self.send_error(e.code, e.phrase)
         except Exception as e:
-            self.log_error(f'Exception has occure. detail={str(e)} traceback={traceback.format_exc()}')
+            self.log_error(
+                f'Exception has occure. detail={e!s} traceback={traceback.format_exc()}'
+            )
             self.send_error(500, self.responses[500][0])
 
     def do_GET(self):
@@ -59,7 +72,7 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
         self.do_request()
 
 
-class BuiltInServerHTTPResponse():
+class BuiltInServerHTTPResponse:
     def __init__(self, pymvcRes: PyMVCHTTPResponse):
         self.__pymvcRes = pymvcRes
 
@@ -73,7 +86,7 @@ class BuiltInServerHTTPResponse():
         handler.wfile.write(self.__pymvcRes.data)
 
 
-class BuiltInServer():
+class BuiltInServer:
     def __init__(self, server_name: str, server_port: int):
         self.__server_name = server_name
         self.__server_port = server_port
@@ -90,18 +103,16 @@ class BuiltInServer():
 
 
 if __name__ == '__main__':
-    from pymvc import controller, get, Module
-    from pymvc import View
+    from pymvc import Module, View, controller, get
 
     @controller('/')
-    class IndexController():
+    class IndexController:
         @get()
         def index(self) -> View:
             def renderer(value: str) -> str:
                 return f'<html><div><p>{value}</p></div></html>'
-            return View(renderer, {
-                'value': 'pymvc'
-                })
+
+            return View(renderer, {'value': 'pymvc'})
 
     class IndexModule(Module):
         def controllers(self):
