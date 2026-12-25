@@ -1,8 +1,40 @@
+import enum
+import http
 import logging
 import sys
+import typing
 from email.message import Message
 from urllib.parse import urlsplit
 from urllib.request import Request
+
+
+class HTTPStatusKey(enum.IntEnum):
+    KEY_200_OK = 200
+    KEY_404_NOT_FOUND = 404
+    KEY_405_METHOD_NOT_ALLOWED = 405
+    KEY_500_INTERNAL_SERVER_ERROR = 500
+
+
+class HTTPStatus:
+    __dic: typing.ClassVar[dict[HTTPStatusKey, tuple[enum.IntEnum, str]]] = {
+        HTTPStatusKey.KEY_200_OK: (http.HTTPStatus.OK, 'OK'),
+        HTTPStatusKey.KEY_404_NOT_FOUND: (
+            http.HTTPStatus.NOT_FOUND,
+            'Not Found',
+        ),
+        HTTPStatusKey.KEY_405_METHOD_NOT_ALLOWED: (
+            http.HTTPStatus.METHOD_NOT_ALLOWED,
+            'Method Not Allowed',
+        ),
+        HTTPStatusKey.KEY_500_INTERNAL_SERVER_ERROR: (
+            http.HTTPStatus.INTERNAL_SERVER_ERROR,
+            'Internal Server Error',
+        ),
+    }
+
+    @classmethod
+    def get(cls, key: HTTPStatusKey) -> tuple[enum.IntEnum, str]:
+        return cls.__dic[key]
 
 
 class HTTPException(Exception):
@@ -27,21 +59,23 @@ class HTTPException(Exception):
 
 class NotFoundException(HTTPException):
     def __init__(self, detail: str):
-        super().__init__(404, 'Not Found', detail)
+        super().__init__(
+            *HTTPStatus.get(HTTPStatusKey.KEY_404_NOT_FOUND), detail
+        )
+
+
+class MethodNotAllowedException(HTTPException):
+    def __init__(self, detail: str):
+        super().__init__(
+            *HTTPStatus.get(HTTPStatusKey.KEY_405_METHOD_NOT_ALLOWED), detail
+        )
 
 
 class InternalServerErrorException(HTTPException):
     def __init__(self, detail: str):
-        super().__init__(500, 'Internal Server Error', detail)
-
-
-class MethodDispatcher:
-    def __init__(self, instance: any):
-        self.__instance = instance
-
-    def distpach(self, method_name: str) -> any:
-        method = getattr(self.__instance, method_name)
-        return method()
+        super().__init__(
+            *HTTPStatus.get(HTTPStatusKey.KEY_500_INTERNAL_SERVER_ERROR), detail
+        )
 
 
 class HTTPRequest(Request):
@@ -164,58 +198,50 @@ class RouteNotExistException(Exception):
 
 class Router:
     def __init__(self):
-        self.__routes: dict[str, dict[str, tuple[object, str]]] = {
-            'GET': {},
-            'POST': {},
-            'PUT': {},
-            'DELETE': {},
+        self.__routes_by_http_method: dict[
+            http.HTTPMethod, dict[str, tuple[type, str]]
+        ] = {
+            http.HTTPMethod.GET: {},
+            http.HTTPMethod.HEAD: {},
+            http.HTTPMethod.POST: {},
+            http.HTTPMethod.PUT: {},
+            http.HTTPMethod.DELETE: {},
         }
 
-    def register(self, http_method: str, path: str, route: tuple[object, str]):
-        table = self.__routes[http_method]
-        table[path] = route
+    def register(
+        self, http_method: http.HTTPMethod, path: str, route: tuple[type, str]
+    ):
+        routes = self.__routes_by_http_method[http_method]
+        routes[path] = route
 
-    def resolve(self, req: PyMVCHTTPRequest) -> tuple[object, str]:
+        if http_method == http.HTTPMethod.GET:
+            self.__routes_by_http_method[http.HTTPMethod.HEAD][path] = route
+
+    def resolve(self, req: PyMVCHTTPRequest) -> tuple[type, str]:
         http_method = req.get_method()
         path = req.path
 
-        table = self.__routes.get(http_method)
-        if table is None:
-            raise RouteNotExistException(http_method, path)
-
-        tpl = table.get(path)
-        if tpl is None:
-            raise RouteNotExistException(http_method, path)
-
-        return tpl
-
-
-class PyMVCHTTPRequestHandler:
-    def __init__(self, router: Router):
-        self.__router = router
-
-    def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         try:
-            controller_cls, method_name = self.__router.resolve(req)
+            routes = self.__routes_by_http_method[http_method]
+        except KeyError as e:
+            raise MethodNotAllowedException(str(e)) from e
 
-            controller = controller_cls()
-            dispatcher = MethodDispatcher(controller)
+        route = routes.get(path)
+        if route is None:
+            raise RouteNotExistException(http_method, path)
 
-            view = dispatcher.distpach(method_name)
-            html = view.render()
-            response_body = html.encode('utf-8')
-            content_length = len(response_body)
+        return route
 
-            return PyMVCHTTPResponse(
-                200,
-                'OK',
-                response_body,
-                {'Content-Length': f'{content_length}'},
-            )
-        except RouteNotExistException as e:
-            raise NotFoundException(str(e)) from e
-        except Exception as e:
-            raise InternalServerErrorException(str(e)) from e
+
+class Dispatcher:
+    def __init__(self, clazz: type, *args: any, **kwargs: any):
+        self.__instance = clazz(*args, **kwargs)
+
+    def distpachMethod(
+        self, method_name: str, *args: any, **kwargs: any
+    ) -> any:
+        method = getattr(self.__instance, method_name)
+        return method(*args, **kwargs)
 
 
 class View:
@@ -227,37 +253,40 @@ class View:
         return self.__renderer(**self.__data)
 
 
-def get(path: str = ''):
-    def decorator(func):
-        func._route = {'path': path, 'http_method': 'GET'}
-        return func
+class PyMVCHTTPRequestHandler:
+    def __init__(self, router: Router):
+        self.__router = router
 
-    return decorator
+    def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        try:
+            view = self.__dispatch_action(req)
+            response_body, content_length = self.__create_response_body(view)
 
+            return PyMVCHTTPResponse(
+                200,
+                'OK',
+                response_body,
+                {'Content-Length': f'{content_length}'},
+            )
+        except RouteNotExistException as e:
+            raise NotFoundException(str(e)) from e
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise InternalServerErrorException(str(e)) from e
 
-def controller(base_path: str = ''):
-    def decorator(cls):
-        routes = {}
-        for name, attr in vars(cls).items():
-            if hasattr(attr, '_route'):
-                route = attr._route
-                http_method = route['http_method']
+    def __dispatch_action(self, req: PyMVCHTTPRequest) -> View:
+        controller_cls, method_name = self.__router.resolve(req)
+        dispatcher = Dispatcher(controller_cls)
+        return dispatcher.distpachMethod(method_name)
 
-                table = routes.setdefault(http_method, {})
-                table[base_path + route['path']] = (cls, name)
+    def __render_view(self, view: View) -> str:
+        return view.render()
 
-        cls._routes = routes
-        return cls
-
-    return decorator
-
-
-class Module:
-    def imports(self) -> list['Module']:
-        return []
-
-    def controllers(self) -> list[object]:
-        return []
+    def __create_response_body(self, view: View) -> (bytes, int):
+        body = self.__render_view(view)
+        data = body.encode('utf-8')
+        return (data, len(data))
 
 
 class LoggerBuilder:
@@ -299,23 +328,149 @@ class LoggerBuilder:
         return logger
 
 
-class PyMVCApplication:
-    def __init__(self, module: Module, *, fw_loglevel: int = logging.INFO):
-        self.__module = module
-        self.__router = Router()
-        self.__init_router()
-        self.__request_handler = PyMVCHTTPRequestHandler(self.__router)
-        self.__init_logger(fw_loglevel)
+class PyMVCApplicationException(Exception):
+    def __init__(self, detail: str):
+        super().__init__(
+            f'PyMVCApplication exception occures. detail:\n\tf{detail}'
+        )
 
-    def run(self):
-        pass
+
+def get(path: str = ''):
+    def decorator(func):
+        func._route: dict[str, http.HTTPMethod] = {
+            'path': path,
+            'http_method': http.HTTPMethod.GET,
+        }
+        return func
+
+    return decorator
+
+
+CONTROLLABLE_HTTP_METHOD = [
+    http.HTTPMethod.GET,
+    http.HTTPMethod.HEAD,
+    http.HTTPMethod.POST,
+    http.HTTPMethod.PUT,
+    http.HTTPMethod.DELETE,
+]
+
+
+class NotControllableHTTPMethodExcption(PyMVCApplicationException):
+    def __init__(self, http_method: str):
+        super().__init__(f'HTTP Method:{http_method} is not controllable')
+
+
+def controller(base_path: str = ''):
+    def controllable(http_method: str) -> bool:
+        return http_method in CONTROLLABLE_HTTP_METHOD
+
+    def decorator(cls):
+        def get_routes() -> dict:
+            routes = {}
+            for method_name, attr in vars(cls).items():
+                if hasattr(attr, '_route'):
+                    route = attr._route
+                    http_method = route['http_method']
+
+                    if not controllable(http_method):
+                        raise NotControllableHTTPMethodExcption(http_method)
+
+                    table = routes.setdefault(http_method, {})
+                    table[base_path + route['path']] = (cls, method_name)
+            return routes
+
+        cls._get_routes = get_routes
+        return cls
+
+    return decorator
+
+
+class Module:
+    class InvalidControllerStatusException(PyMVCApplicationException):
+        def __init__(self, detail: str):
+            super().__init__(detail)
+
+    def imports(self) -> list['Module']:
+        """return list of Module instance"""
+        return []
+
+    def controllers(self) -> list[type]:
+        """return list of Controller class (not instance)"""
+        return []
+
+
+class ModuleTree:
+    class DetectDuplicationModuleException(PyMVCApplicationException):
+        def __init__(self, module_name: str):
+            super().__init__(f'detect duplication. Module:{module_name}')
+
+    class Node:
+        def __init__(self, module: Module):
+            self.__module: Module = module
+            self.__children: list[ModuleTree.Node] = []
+
+        def build(self, memo: set[type]):
+            for module in self.__module.imports():
+                if self.__detect_duplication(module, memo):
+                    raise ModuleTree.DetectDuplicationModuleException(
+                        module.__class__.__name__
+                    )
+                memo.add(type(module))
+                child_node = ModuleTree.Node(module)
+                child_node.build(memo)
+                self.__children.append(child_node)
+
+        def __detect_duplication(self, module: Module, memo: set[type]) -> bool:
+            return type(module) in memo
+
+        def consumeChildren(self, consumer: typing.Callable[[Module], None]):
+            for child_node in self.__children:
+                child_node.consumeChildren(consumer)
+            consumer(self.__module)
+
+    def __init__(self, top_module: Module):
+        self.__root: ModuleTree.Node = ModuleTree.Node(top_module)
+        self.__memo: set[type] = set()
+
+    def build(self):
+        self.__root.build(self.__memo)
+
+    def consumeNodes(self, consumer: typing.Callable[[Module], None]):
+        self.__root.consumeChildren(consumer)
+
+
+class PyMVCApplication:
+    class InitializeException(PyMVCApplicationException):
+        def __init__(self):
+            super().__init__('initialize PyMVCApplication failed')
+
+    def __init__(self, module: Module, *, fw_loglevel: int = logging.INFO):
+        try:
+            self.__module: Module = module
+            self.__module_tree: ModuleTree = ModuleTree(self.__module)
+            self.__module_tree.build()
+            self.__router: Router = Router()
+            self.__init_router()
+            self.__request_handler: PyMVCHTTPRequestHandler = (
+                PyMVCHTTPRequestHandler(self.__router)
+            )
+            self.__init_logger(fw_loglevel)
+        except Exception as e:
+            raise PyMVCApplication.InitializeException() from e
 
     def __init_router(self):
-        for controller_cls in self.__module.controllers():
-            routes = controller_cls._routes
-            for http_method, route in routes.items():
-                for path, tpl in route.items():
-                    self.__router.register(http_method, path, tpl)
+        def consumer(module: Module):
+            for controller_cls in module.controllers():
+                if not hasattr(controller_cls, '_get_routes'):
+                    raise Module.InvalidControllerStatusException(
+                        f"Controller class doesn't decorated @controller. class={controller_cls.__name__}"
+                    )
+                routes = controller_cls._get_routes()
+                for http_method, route in routes.items():
+                    for path, tpl in route.items():
+                        self.__router.register(http_method, path, tpl)
+
+        self.__module_tree.consumeNodes(consumer)
 
     def __create_app_log_formatter(self) -> logging.Formatter:
         return logging.Formatter(
@@ -324,7 +479,7 @@ class PyMVCApplication:
         )
 
     def __init_logger(self, loglevel: int):
-        self.__logger = (
+        self.__logger: logging.Logger = (
             LoggerBuilder()
             .name(self.__class__.__name__)
             .logLevel(loglevel)
