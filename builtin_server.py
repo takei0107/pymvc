@@ -1,3 +1,4 @@
+import logging
 import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urljoin
@@ -14,6 +15,9 @@ from pymvc import (
 class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
     def __getPyMVCHTTPRequestHandler(self) -> PyMVCHTTPRequestHandler:
         return BuiltInServerHTTPRequestHandler._handler
+
+    def __getLogger(self) -> logging.Logger:
+        return BuiltInServerHTTPRequestHandler._logger
 
     def __read_data(self, content_length: int) -> bytearray:
         data = bytearray(content_length)
@@ -49,14 +53,10 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
         try:
             self.__handleRequest(self.__create_request())
         except HTTPException as e:
-            self.log_error(
-                f'HTTPException has occure. detail={e.detail} traceback={traceback.format_exc()}'
-            )
+            self.log_exception('HTTPException has occured.')
             self.send_error(e.code, e.phrase)
         except Exception as e:
-            self.log_error(
-                f'Exception has occure. detail={e!s} traceback={traceback.format_exc()}'
-            )
+            self.log_exception('Unhandled Exception has occured.')
             self.send_error(500, self.responses[500][0])
 
     def do_GET(self):
@@ -70,6 +70,15 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self.do_request()
+
+    def log_message(self, format: str, *args: any):
+        self.__getLogger().info(format, *args)
+
+    def log_error(self, format: str, *args: any):
+        self.__getLogger().error(format, *args)
+
+    def log_exception(self, format: str, *args: any):
+        self.__getLogger().exception(format, *args)
 
 
 class BuiltInServerHTTPResponse:
@@ -94,6 +103,7 @@ class BuiltInServer:
     def start(self, app: PyMVCApplication):
         handler_cls = BuiltInServerHTTPRequestHandler
         handler_cls._handler = app.request_handler
+        handler_cls._logger = app.logger
         self.__start_server(handler_cls)
 
     def __start_server(self, handler_cls):

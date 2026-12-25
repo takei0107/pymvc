@@ -1,3 +1,5 @@
+import logging
+import sys
 from email.message import Message
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -8,7 +10,7 @@ class HTTPException(Exception):
         self.__code = code
         self.__phrase = phrase
         self.__detail = detail
-        super().__init__(detail)
+        super().__init__(f'HTTPException: {code=}, {phrase=}, {detail=}')
 
     @property
     def code(self) -> int:
@@ -124,7 +126,9 @@ class PyMVCHTTPRequest(HTTPRequest):
 
 
 class PyMVCHTTPResponse:
-    def __init__(self, code: int, phrase: str, data=None, headers: dict | None=None):
+    def __init__(
+        self, code: int, phrase: str, data=None, headers: dict | None = None
+    ):
         self.__code = code
         self.__phrase = phrase
         self.__data = data
@@ -209,9 +213,9 @@ class PyMVCHTTPRequestHandler:
                 {'Content-Length': f'{content_length}'},
             )
         except RouteNotExistException as e:
-            raise NotFoundException(str(e))
+            raise NotFoundException(str(e)) from e
         except Exception as e:
-            raise InternalServerErrorException(str(e))
+            raise InternalServerErrorException(str(e)) from e
 
 
 class View:
@@ -256,12 +260,52 @@ class Module:
         return []
 
 
+class LoggerBuilder:
+    def __init__(self):
+        self.__logger_name = None
+        self.__handler = None
+        self.__formatter = None
+        self.__log_level = logging.INFO
+
+    def name(self, logger_name: str) -> 'LoggerBuilder':
+        self.__logger_name = logger_name
+        return self
+
+    def streamHandler(self, stream=None) -> 'LoggerBuilder':
+        self.__handler = logging.StreamHandler(stream)
+        return self
+
+    def stdoutHandler(self) -> 'LoggerBuilder':
+        return self.streamHandler(sys.stdout)
+
+    def stderrHandler(self) -> 'LoggerBuilder':
+        return self.streamHandler(sys.stderr)
+
+    def formatter(self, formatter: logging.Formatter) -> 'LoggerBuilder':
+        self.__formatter = formatter
+        return self
+
+    def logLevel(self, log_level: int) -> 'LoggerBuilder':
+        self.__log_level = log_level
+        return self
+
+    def build(self) -> logging.Logger:
+        logger = logging.getLogger(self.__logger_name)
+        logger.setLevel(self.__log_level)
+        handler = self.__handler
+        handler.setLevel(self.__log_level)
+        handler.setFormatter(self.__formatter)
+        logger.addHandler(handler)
+        return logger
+
+
 class PyMVCApplication:
-    def __init__(self, module: Module):
+    def __init__(self, module: Module, *, fw_loglevel: int = logging.INFO):
         self.__module = module
         self.__router = Router()
         self.__init_router()
         self.__request_handler = PyMVCHTTPRequestHandler(self.__router)
+        self.__init_logger(fw_loglevel)
 
     def run(self):
         pass
@@ -273,9 +317,29 @@ class PyMVCApplication:
                 for path, tpl in route.items():
                     self.__router.register(http_method, path, tpl)
 
+    def __create_app_log_formatter(self) -> logging.Formatter:
+        return logging.Formatter(
+            fmt='%(asctime)s %(levelname)s [%(filename)s:%(lineno)d] %(message)s',
+            datefmt='%Y-%m-%d %H:%M:%S',
+        )
+
+    def __init_logger(self, loglevel: int):
+        self.__logger = (
+            LoggerBuilder()
+            .name(self.__class__.__name__)
+            .logLevel(loglevel)
+            .stdoutHandler()
+            .formatter(self.__create_app_log_formatter())
+            .build()
+        )
+
     @property
     def request_handler(self) -> PyMVCHTTPRequestHandler:
         return self.__request_handler
+
+    @property
+    def logger(self) -> logging.Logger:
+        return self.__logger
 
 
 if __name__ == '__main__':
