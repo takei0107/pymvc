@@ -1,11 +1,12 @@
 import logging
-import traceback
+import shutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urljoin
 
 from pymvc import (
     HTTPException,
     PyMVCApplication,
+    PyMVCHTTPDataType,
     PyMVCHTTPRequest,
     PyMVCHTTPRequestHandler,
     PyMVCHTTPResponse,
@@ -29,19 +30,16 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
         return urljoin(base_url, self.path)
 
     def __create_request(self) -> PyMVCHTTPRequest:
-        content_length = self.headers.get('Content-Length')
-        data = None
-        if content_length is not None:
-            data = self.__read_data(int(content_length))
-
         url = self.__build_url()
 
         return PyMVCHTTPRequest(
             url,
-            data,
-            dict(self.headers.items()),
+            data_type=PyMVCHTTPDataType.FILELIKE,
+            data=self.rfile,
+            headers=dict(self.headers.items()),
             method=self.command,
             client_address=self.client_address,
+            content_length=self.headers.get('Content-Length'),
         )
 
     def __handleRequest(self, req: PyMVCHTTPRequest):
@@ -92,7 +90,7 @@ class BuiltInServerHTTPResponse:
             handler.send_header(*header)
         handler.end_headers()
 
-        handler.wfile.write(self.__pymvcRes.data)
+        self.__pymvcRes.copyData(handler.wfile)
 
 
 class BuiltInServer:

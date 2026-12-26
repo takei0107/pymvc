@@ -1,11 +1,23 @@
 import enum
 import http
+import io
 import logging
+import shutil
 import sys
 import typing
 from email.message import Message
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
+
+
+class Utils:
+    @classmethod
+    def read_into_bytearray(
+        cls, data: io.BufferedIOBase, length: int
+    ) -> bytearray:
+        buffer = bytearray(length)
+        data.readinto(buffer)
+        return buffer
 
 
 class HTTPStatusKey(enum.IntEnum):
@@ -90,6 +102,12 @@ class InternalServerErrorException(HTTPException):
         )
 
 
+class PyMVCHTTPDataType(enum.IntEnum):
+    BYTES = enum.auto()
+    FILELIKE = enum.auto()
+    BYTESLIKE = enum.auto()
+
+
 class HTTPRequest(Request):
     def __init__(
         self,
@@ -161,12 +179,14 @@ class PyMVCHTTPRequest(HTTPRequest):
     def __init__(
         self,
         url: str,
+        data_type: PyMVCHTTPDataType | None = None,
         data=None,
         headers: dict | None = None,
         origin_req_host=None,
         unverifiable=False,
         method=None,
         client_address: tuple[str, int] | None = None,
+        content_length: int | None = None,
     ):
         super().__init__(
             url,
@@ -177,38 +197,57 @@ class PyMVCHTTPRequest(HTTPRequest):
             method,
             client_address,
         )
+        self.__data_type = data_type
+        self.__content_length = content_length
         self.__forms: dict[str, list[str]] = None
         self.__parse_body()
 
     def __parse_body(self):
         if (
             self.data is None
-            or self.headers is None
-            or 'Content-Type' not in self.headers
+            or self.__data_type is None
+            or self.__content_length is None
         ):
             return
 
-        match self.headers['Content-Type']:
-            case 'application/x-www-form-urlencoded':
-                self.__forms = self.__parse_form_urlencoded_data()
-            case _:
-                return
+        if self.headers['Content-Type'] == 'application/x-www-form-urlencoded':
+            self.__parse_form_urlencoded_data()
+        elif self.headers['Content-Type'].startswith('multipart/form-data;'):
+            self.__parse_multipart_form_data()
 
-    def __parse_form_urlencoded_data(self) -> dict[str, list[str]]:
-        return parse_qs(self.data.decode('utf-8'))
+    def __parse_form_urlencoded_data(self):
+        match self.__data_type:
+            case PyMVCHTTPDataType.BYTES | PyMVCHTTPDataType.BYTESLIKE:
+                self.__forms = parse_qs(self.data.decode('utf-8'))
+            case PyMVCHTTPDataType.FILELIKE:
+                buf_reader = (
+                    self.data
+                    if isinstance(self.data, io.BufferedIOBase)
+                    else io.BufferedReader(self.data)
+                )
+                bytearray = Utils.read_into_bytearray(
+                    buf_reader, self.__content_length
+                )
+                self.__forms = parse_qs(bytearray.decode('utf-8'))
+            case _:
+                raise TypeError('unexpected RequestDataType')
 
     def __parse_multipart_form_data(self):
-        pass
+        raise NotImplementedError('must override in subclass')
 
 
 class PyMVCHTTPResponse:
     def __init__(
-        self, code: int, phrase: str, data=None, headers: dict | None = None
+        self,
+        code: int,
+        phrase: str,
+        headers: dict | None = None,
+        data_reader=None,
     ):
         self.__code = code
         self.__phrase = phrase
-        self.__data = data
         self.__headers = Message()
+        self.__data_reader = data_reader
 
         for name, value in headers.items():
             self.__headers.add_header(name, value)
@@ -228,9 +267,12 @@ class PyMVCHTTPResponse:
     def headers(self) -> Message:
         return self.__headers
 
-    @property
-    def data(self) -> any:
-        return self.__data
+    def copyData(self, fdst: io.RawIOBase, io_buffer_size: int = 8192):
+        shutil.copyfileobj(self.__data_reader, fdst, io_buffer_size)
+
+    def generateChunks(self, chunk_size: int = 8192):
+        while chunk := self.__data_reader.read(chunk_size):
+            yield chunk
 
 
 class RouteNotExistException(Exception):
@@ -275,24 +317,47 @@ class Router:
         return route
 
 
+class ActionResult:
+    def toReader(self) -> (io.RawIOBase, int):
+        raise NotImplementedError('must override in subclass')
+
+
+class View(ActionResult):
+    def __init__(self, renderer: callable, data: [dict[str, any]]):
+        self.__renderer = renderer
+        self.__data = data
+        self.__content_length = -1
+
+    def __render(self) -> str:
+        return self.__renderer(**self.__data)
+
+    def __renderToBytes(self, encoding: str = 'utf-8') -> bytes:
+        text = self.__render()
+        return text.encode(encoding)
+
+    def toReader(self) -> (io.RawIOBase, int):
+        _bytes = self.__renderToBytes('utf-8')
+        return io.BytesIO(_bytes), len(_bytes)
+
+
+class File(ActionResult):
+    def __init__(self, src_stream: io.RawIOBase, length: int):
+        self.__src_stream = src_stream
+        self.__length = length
+
+    def toReader(self) -> (io.RawIOBase, int):
+        return self.__src_stream, self.__length
+
+
 class Dispatcher:
     def __init__(self, clazz: type, *args: any, **kwargs: any):
         self.__instance = clazz(*args, **kwargs)
 
     def distpachMethod(
         self, method_name: str, *args: any, **kwargs: any
-    ) -> any:
+    ) -> ActionResult:
         method = getattr(self.__instance, method_name)
         return method(*args, **kwargs)
-
-
-class View:
-    def __init__(self, renderer: callable, data: [dict[str, any]]):
-        self.__renderer = renderer
-        self.__data = data
-
-    def render(self) -> str:
-        return self.__renderer(**self.__data)
 
 
 class Middleware:
@@ -342,7 +407,12 @@ class Middleware:
     def apply(
         req: PyMVCHTTPRequest, next: typing.Callable[[None], PyMVCHTTPResponse]
     ) -> PyMVCHTTPResponse:
-        pass
+        """
+        ... request handling
+        res = next() #
+        ... response handling
+        return res
+        """
 
 
 class PyMVCHTTPRequestHandler:
@@ -352,14 +422,16 @@ class PyMVCHTTPRequestHandler:
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         def handler(req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
-            view = self.__dispatch_action(req)
-            response_body, content_length = self.__create_response_body(view)
+            headers = {}
+
+            reader = None
+            if req.get_method() != http.HTTPMethod.HEAD:
+                result = self.__dispatch_action(req)
+                reader, content_length = result.toReader()
+                headers['Content-Length'] = str(content_length)
 
             return PyMVCHTTPResponse(
-                200,
-                'OK',
-                response_body,
-                {'Content-Length': f'{content_length}'},
+                *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
             )
 
         try:
@@ -371,7 +443,7 @@ class PyMVCHTTPRequestHandler:
         except Exception as e:
             raise InternalServerErrorException(str(e)) from e
 
-    def __dispatch_action(self, req: PyMVCHTTPRequest) -> View:
+    def __dispatch_action(self, req: PyMVCHTTPRequest) -> ActionResult:
         controller_cls, method_name = self.__router.resolve(req)
         dispatcher = Dispatcher(controller_cls)
         return dispatcher.distpachMethod(method_name)
@@ -380,8 +452,7 @@ class PyMVCHTTPRequestHandler:
         return view.render()
 
     def __create_response_body(self, view: View) -> (bytes, int):
-        body = self.__render_view(view)
-        data = body.encode('utf-8')
+        data = view.renderToBytes()
         return (data, len(data))
 
 
