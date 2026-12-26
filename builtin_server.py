@@ -55,7 +55,7 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
         except HTTPException as e:
             self.log_exception('HTTPException has occured.')
             self.send_error(e.code, e.phrase)
-        except Exception as e:
+        except Exception:
             self.log_exception('Unhandled Exception has occured.')
             self.send_error(500, self.responses[500][0])
 

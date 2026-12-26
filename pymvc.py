@@ -4,12 +4,13 @@ import logging
 import sys
 import typing
 from email.message import Message
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 
 class HTTPStatusKey(enum.IntEnum):
     KEY_200_OK = 200
+    KEY_400_BAD_REQUEST = 400
     KEY_404_NOT_FOUND = 404
     KEY_405_METHOD_NOT_ALLOWED = 405
     KEY_500_INTERNAL_SERVER_ERROR = 500
@@ -18,6 +19,10 @@ class HTTPStatusKey(enum.IntEnum):
 class HTTPStatus:
     __dic: typing.ClassVar[dict[HTTPStatusKey, tuple[enum.IntEnum, str]]] = {
         HTTPStatusKey.KEY_200_OK: (http.HTTPStatus.OK, 'OK'),
+        HTTPStatusKey.KEY_400_BAD_REQUEST: (
+            http.HTTPStatus.BAD_REQUEST,
+            'Bad Request',
+        ),
         HTTPStatusKey.KEY_404_NOT_FOUND: (
             http.HTTPStatus.NOT_FOUND,
             'Not Found',
@@ -55,6 +60,13 @@ class HTTPException(Exception):
     @property
     def detail(self) -> str:
         return self.__detail
+
+
+class BadRequestException(HTTPException):
+    def __init__(self, detail: str):
+        super().__init__(
+            *HTTPStatus.get(HTTPStatusKey.KEY_400_BAD_REQUEST), detail
+        )
 
 
 class NotFoundException(HTTPException):
@@ -111,6 +123,10 @@ class HTTPRequest(Request):
         self.__scheme = result.scheme
         self.__query_raw = result.query
         self.__fragment_part = result.fragment
+        try:
+            self.__queries = parse_qs(self.__query_raw, strict_parsing=True)
+        except ValueError as e:
+            raise BadRequestException('urllib.parse_qs() failed') from e
 
     @property
     def path(self) -> str:
@@ -123,6 +139,10 @@ class HTTPRequest(Request):
     @property
     def query_raw(self) -> str:
         return self.__query_raw
+
+    @property
+    def queries(self) -> dict[str, list[str]]:
+        return self.__queries
 
     @property
     def fragment_part(self) -> str:
@@ -157,6 +177,28 @@ class PyMVCHTTPRequest(HTTPRequest):
             method,
             client_address,
         )
+        self.__forms: dict[str, list[str]] = None
+        self.__parse_body()
+
+    def __parse_body(self):
+        if (
+            self.data is None
+            or self.headers is None
+            or 'Content-Type' not in self.headers
+        ):
+            return
+
+        match self.headers['Content-Type']:
+            case 'application/x-www-form-urlencoded':
+                self.__forms = self.__parse_form_urlencoded_data()
+            case _:
+                return
+
+    def __parse_form_urlencoded_data(self) -> dict[str, list[str]]:
+        return parse_qs(self.data.decode('utf-8'))
+
+    def __parse_multipart_form_data(self):
+        pass
 
 
 class PyMVCHTTPResponse:
@@ -253,12 +295,63 @@ class View:
         return self.__renderer(**self.__data)
 
 
+class Middleware:
+    class Chain:
+        class Unit:
+            def __init__(self, middleware=None):
+                self.__middleware = middleware
+                self.__next = None
+
+            @property
+            def next(self):
+                return self.__next
+
+            @property
+            def value(self):
+                return self.__middleware
+
+        def __init__(self):
+            self.__root: Middleware.Chain.Unit = Middleware.Chain.Unit()
+
+        def append(self, middleware):
+            p: Middleware.Chain.Unit = self.__root
+            while p.next is not None:
+                p = p.next
+            p.next = Middleware.Chain.Unit(middleware)
+
+        def sequence(
+            self,
+            req: PyMVCHTTPRequest,
+            finish: typing.Callable[[PyMVCHTTPRequest], PyMVCHTTPResponse],
+        ) -> PyMVCHTTPResponse:
+            def recursive(
+                unit: Middleware.Chain.Unit, req: PyMVCHTTPRequest
+            ) -> PyMVCHTTPResponse:
+                if unit is None:
+                    return finish(req)
+                else:
+
+                    def next() -> PyMVCHTTPResponse:
+                        return recursive(unit.next, req)
+
+                    middleware = unit.value
+                    return middleware.apply(req, next)
+
+            return recursive(self.__root.next, req)
+
+    def apply(
+        req: PyMVCHTTPRequest, next: typing.Callable[[None], PyMVCHTTPResponse]
+    ) -> PyMVCHTTPResponse:
+        pass
+
+
 class PyMVCHTTPRequestHandler:
-    def __init__(self, router: Router):
+    def __init__(self, router: Router, middleware_chain: Middleware.Chain):
         self.__router = router
+        self.__middleware_chain = middleware_chain
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
-        try:
+        def handler(req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
             view = self.__dispatch_action(req)
             response_body, content_length = self.__create_response_body(view)
 
@@ -268,6 +361,9 @@ class PyMVCHTTPRequestHandler:
                 response_body,
                 {'Content-Length': f'{content_length}'},
             )
+
+        try:
+            return self.__middleware_chain.sequence(req, handler)
         except RouteNotExistException as e:
             raise NotFoundException(str(e)) from e
         except HTTPException:
@@ -451,8 +547,9 @@ class PyMVCApplication:
             self.__module_tree.build()
             self.__router: Router = Router()
             self.__init_router()
+            self.__middleware_chain = Middleware.Chain()
             self.__request_handler: PyMVCHTTPRequestHandler = (
-                PyMVCHTTPRequestHandler(self.__router)
+                PyMVCHTTPRequestHandler(self.__router, self.__middleware_chain)
             )
             self.__init_logger(fw_loglevel)
         except Exception as e:
@@ -487,6 +584,9 @@ class PyMVCApplication:
             .formatter(self.__create_app_log_formatter())
             .build()
         )
+
+    def use(self, middleware: Middleware):
+        self.__middleware_chain.append(middleware)
 
     @property
     def request_handler(self) -> PyMVCHTTPRequestHandler:
