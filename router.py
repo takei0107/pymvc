@@ -11,7 +11,7 @@ def URL_PARAM_CAPTURE_PATTERN_SUPPLIER(name: str) -> str:
     return f'(?P<{name}>[^/]+)'
 
 
-def is_valid_url_query_type(type_name: str) -> bool:
+def is_valid_url_param_type(type_name: str) -> bool:
     return (
         type_name == 'str'
         or type_name == 'int'
@@ -25,14 +25,19 @@ class RouterException(Exception):
         super().__init__(detail)
 
 
+class InvalidURLParamTypeException(RouterException):
+    def __init__(self, type_name: str):
+        super().__init__(f'invalid URL param type. {type_name=}')
+
+
 class UnsupportedHTTPMethodException(RouterException):
     def __init__(self, http_method: http.HTTPMethod):
-        super().__init__(f'HTTP Method:{http_method.name} is unsupported')
+        super().__init__(f'unsupported HTTP method. {http_method=}')
 
 
 class RouteNotExistException(RouterException):
     def __init__(self, http_method: http.HTTPMethod, path: str):
-        super().__init__(f"route of {http_method.name}:{path} doesn't exist")
+        super().__init__(f'route does not exist. {http_method=} {path=}')
 
 
 class Router:
@@ -55,8 +60,8 @@ class Router:
                 for name, value in self.__group_dict.items():
                     type_name = self.__param_mappings[name]
 
-                    if not is_valid_url_query_type(type_name):
-                        raise ValueError(f'invalid type: {type_name}')
+                    if not is_valid_url_param_type(type_name):
+                        raise InvalidURLParamTypeException(type_name)
 
                     if type_name != 'str':
                         cast = getattr(builtins, type_name)
@@ -85,7 +90,7 @@ class Router:
     class Route:
         def __init__(self, path: str, action: tuple[type, str]):
             self.__path: str = path
-            self.__controller: type = action[0]
+            self.__clazz: type = action[0]
             self.__method_name: str = action[1]
             self.__compiled_route: Router.CompiledRoute | None = None
 
@@ -99,8 +104,8 @@ class Router:
                 name = m.group(1)
                 type_name = m.group(2) or 'str'
 
-                if not is_valid_url_query_type(type_name):
-                    raise ValueError(f'invalid type: {type_name}')
+                if not is_valid_url_param_type(type_name):
+                    raise InvalidURLParamTypeException(type_name)
 
                 param_mappings[name] = type_name
                 pattern += URL_PARAM_CAPTURE_PATTERN_SUPPLIER(name)
@@ -116,13 +121,13 @@ class Router:
         ) -> Optional['Router.CompiledRoute.MatchResult']:
             if self.__compiled_route is None:
                 raise RouterException(
-                    f'route has not compiled. route:{self.__class__.__name__}'
+                        f'route has not compiled. class={self.__class__.__name__}'
                 )
             return self.__compiled_route.fullmatch(req_path)
 
         @property
-        def controller(self) -> type:
-            return self.__controller
+        def clazz(self) -> type:
+            return self.__clazz
 
         @property
         def method_name(self) -> str:
@@ -178,6 +183,9 @@ class Router:
 
             return result
 
+        def __iter__(self):
+            return iter(self.__routes)
+
     def __init__(self):
         self.__GET_routes = Router.Routes(http.HTTPMethod.GET.name)
         self.__HEAD_routes = Router.Routes(http.HTTPMethod.HEAD.name)
@@ -226,3 +234,12 @@ class Router:
             raise RouteNotExistException(http_method, req_path)
 
         return selected_route
+
+    def routes(self) -> dict[http.HTTPMethod, 'Router.Routes']:
+        return {
+            http.HTTPMethod.GET: self.__GET_routes,
+            http.HTTPMethod.HEAD: self.__HEAD_routes,
+            http.HTTPMethod.POST: self.__POST_routes,
+            http.HTTPMethod.PUT: self.__PUT_routes,
+            http.HTTPMethod.DELETE: self.__DELETE_routes,
+        }

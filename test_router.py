@@ -6,6 +6,7 @@ import pytest
 from router import (
     PATH_CAPTURE_PATTERN,
     URL_PARAM_CAPTURE_PATTERN_SUPPLIER,
+    InvalidURLParamTypeException,
     RouteNotExistException,
     Router,
     RouterException,
@@ -42,11 +43,9 @@ def test_resolve_returns_controller_action_and_typed_url_params():
     )
     router.compileRoutes()
 
-    selected = router.resolve(
-        http.HTTPMethod.GET, '/items/42/price/12.5/sale'
-    )
+    selected = router.resolve(http.HTTPMethod.GET, '/items/42/price/12.5/sale')
 
-    assert selected.route.controller is ExampleController
+    assert selected.route.clazz is ExampleController
     assert selected.route.method_name == 'show'
     assert selected.match_result.getParams() == {
         'item_id': 42,
@@ -77,7 +76,7 @@ def test_get_route_is_also_available_for_head():
 
     selected = router.resolve(http.HTTPMethod.HEAD, '/health')
 
-    assert selected.route.controller is ExampleController
+    assert selected.route.clazz is ExampleController
     assert selected.route.method_name == 'check'
 
 
@@ -140,7 +139,10 @@ def test_route_rejects_unsupported_url_parameter_type():
         (ExampleController, 'show'),
     )
 
-    with pytest.raises(ValueError, match='invalid type: decimal'):
+    with pytest.raises(
+        InvalidURLParamTypeException,
+        match="invalid URL param type. type_name='decimal'",
+    ):
         router.compileRoutes()
 
 
