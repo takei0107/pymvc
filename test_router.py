@@ -1,8 +1,10 @@
 import http
+import re
 
 import pytest
 
 from router import (
+    PATH_CAPTURE_PATTERN,
     URL_PARAM_CAPTURE_PATTERN_SUPPLIER,
     RouteNotExistException,
     Router,
@@ -14,6 +16,17 @@ from router import (
 def test_URL_PAMAM_CAPTURE_PATTERN_SUPPLIER():
     s = 'test'
     assert URL_PARAM_CAPTURE_PATTERN_SUPPLIER(s) == f'(?P<{s}>[^/]+)'
+
+
+def test_PATH_CAPTURE_PATTERN():
+    pattern = re.compile(PATH_CAPTURE_PATTERN)
+
+    assert pattern.fullmatch('{item_id}')
+    typed_match = pattern.fullmatch('{item_id:int}')
+    assert typed_match
+    assert typed_match.groups() == ('item_id', 'int')
+    assert pattern.fullmatch('{item-id}') is None
+    assert pattern.fullmatch('{item_id:}') is None
 
 
 class ExampleController:
@@ -57,13 +70,59 @@ def test_resolve_requires_full_path_match():
 
 def test_get_route_is_also_available_for_head():
     router = Router()
-    router.register(http.HTTPMethod.GET, '/health', (ExampleController, 'check'))
+    router.register(
+        http.HTTPMethod.GET, '/health', (ExampleController, 'check')
+    )
     router.compileRoutes()
 
     selected = router.resolve(http.HTTPMethod.HEAD, '/health')
 
     assert selected.route.controller is ExampleController
     assert selected.route.method_name == 'check'
+
+
+def test_same_path_resolves_to_route_for_each_http_method():
+    router = Router()
+    router.register(
+        http.HTTPMethod.GET,
+        '/items/{item_id}',
+        (ExampleController, 'show'),
+    )
+    router.register(
+        http.HTTPMethod.POST,
+        '/items/{item_id}',
+        (ExampleController, 'create'),
+    )
+    router.compileRoutes()
+
+    get_route = router.resolve(http.HTTPMethod.GET, '/items/42')
+    post_route = router.resolve(http.HTTPMethod.POST, '/items/42')
+
+    assert get_route.route.method_name == 'show'
+    assert post_route.route.method_name == 'create'
+
+    with pytest.raises(RouteNotExistException):
+        router.resolve(http.HTTPMethod.DELETE, '/items/42')
+
+
+def test_route_with_fewer_url_params_is_selected():
+    router = Router()
+    router.register(
+        http.HTTPMethod.GET,
+        '/items/{item_id:int}/view',
+        (ExampleController, 'specific_view'),
+    )
+    router.register(
+        http.HTTPMethod.GET,
+        '/items/{item_id:int}/{section}',
+        (ExampleController, 'generic_view'),
+    )
+    router.compileRoutes()
+
+    selected = router.resolve(http.HTTPMethod.GET, '/items/42/view')
+
+    assert selected.route.method_name == 'specific_view'
+    assert selected.match_result.getParams() == {'item_id': 42}
 
 
 def test_resolve_raises_for_unsupported_http_method():
