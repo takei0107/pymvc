@@ -41,6 +41,44 @@ def test_http_request_without_query_has_empty_query_properties():
     assert request.client_port is None
 
 
+def test_http_request_get_header_accepts_single_word_header_name():
+    request = HTTPRequest(
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        headers={'Allow': 'GET, POST'},
+    )
+
+    assert request.get_header('Allow') == 'GET, POST'
+
+
+def test_http_request_get_header_accepts_hyphenated_header_name_variants():
+    request = HTTPRequest(
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        headers={'Content-Type': 'application/json'},
+    )
+
+    assert request.get_header('Content-Type') == 'application/json'
+    assert request.get_header('Content-type') == 'application/json'
+
+
+def test_http_request_get_header_returns_values_for_multiple_headers_or_none():
+    request = HTTPRequest(
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        headers={
+            'Allow': 'GET, POST',
+            'Content-Type': 'text/plain',
+            'X-Request-Id': 'request-123',
+        },
+    )
+
+    assert request.get_header('Allow') == 'GET, POST'
+    assert request.get_header('Content-Type') == 'text/plain'
+    assert request.get_header('X-Request-Id') == 'request-123'
+    assert request.get_header('Authorization') is None
+
+
 def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
     request = PyMVCHTTPRequest(
         'http://example.test/form?mode=edit#main',

@@ -155,6 +155,9 @@ class HTTPRequest(Request):
         except ValueError as e:
             raise BadRequestException('urllib.parse_qs failed') from e
 
+    def get_header(self, header_name: str) -> str | None:
+        return super().get_header(header_name.capitalize())
+
     @property
     def path(self) -> str:
         return self.__path
@@ -226,7 +229,7 @@ class PyMVCHTTPRequest(HTTPRequest):
         if not self.__can_process_data():
             return
 
-        content_type = self.get_header('Content-type')
+        content_type = self.get_header('Content-Type')
         if content_type == 'application/x-www-form-urlencoded':
             self.__parse_form_urlencoded_data()
         elif content_type is not None and content_type.startswith(
@@ -293,9 +296,10 @@ class PyMVCHTTPResponse:
         self.__headers = Message()
         self.__data_reader = data_reader
 
-        for name, value_and_params in headers.toDict().items():
-            value, params = value_and_params
-            self.__headers.add_header(name, value, **params)
+        if headers is not None:
+            for name, value_and_params in headers.toDict().items():
+                value, params = value_and_params
+                self.__headers.add_header(name, value, **params)
 
     def add_header(self, name, value, **params):
         self.__headers.add_header(name, value, **params)
