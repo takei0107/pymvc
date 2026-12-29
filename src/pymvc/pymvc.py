@@ -121,11 +121,11 @@ class HTTPRequest(Request):
     def __init__(
         self,
         url: str,
+        method: http.HTTPMethod,
         data=None,
         headers: dict | None = None,
         origin_req_host: str | None = None,
         unverifiable: bool = False,
-        method: http.HTTPMethod | None = None,
         client_address: tuple[str, int] | None = None,
     ):
         super().__init__(
@@ -192,22 +192,22 @@ class PyMVCHTTPRequest(HTTPRequest):
     def __init__(
         self,
         url: str,
+        method: http.HTTPMethod,
         data_type: PyMVCHTTPDataType | None = None,
         data=None,
         headers: dict | None = None,
         origin_req_host: str | None = None,
         unverifiable=False,
-        method: http.HTTPMethod | None = None,
         client_address: tuple[str, int] | None = None,
         content_length: int = 0,
     ):
         super().__init__(
             url,
+            method,
             data,
             headers if headers is not None else {},
             origin_req_host,
             unverifiable,
-            method,
             client_address,
         )
         self.__data_type = data_type
