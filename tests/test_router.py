@@ -6,6 +6,7 @@ import pytest
 from pymvc import (
     PATH_CAPTURE_PATTERN,
     URL_PARAM_CAPTURE_PATTERN_SUPPLIER,
+    DuplicatedRouteException,
     InvalidURLParamTypeException,
     RouteNotExistException,
     Router,
@@ -129,6 +130,41 @@ def test_resolve_raises_for_unsupported_http_method():
 
     with pytest.raises(UnsupportedHTTPMethodException):
         router.resolve(http.HTTPMethod.PATCH, '/')
+
+
+def test_register_raises_for_duplicate_route_with_same_http_method():
+    router = Router()
+    router.register(
+        http.HTTPMethod.GET,
+        '/items',
+        (ExampleController, 'first'),
+    )
+
+    with pytest.raises(DuplicatedRouteException):
+        router.register(
+            http.HTTPMethod.GET,
+            '/items',
+            (ExampleController, 'second'),
+        )
+
+
+def test_register_raises_for_duplicate_route_from_another_controller():
+    class OtherController:
+        pass
+
+    router = Router()
+    router.register(
+        http.HTTPMethod.GET,
+        '/items',
+        (ExampleController, 'show'),
+    )
+
+    with pytest.raises(DuplicatedRouteException):
+        router.register(
+            http.HTTPMethod.GET,
+            '/items',
+            (OtherController, 'show'),
+        )
 
 
 def test_route_rejects_unsupported_url_parameter_type():
