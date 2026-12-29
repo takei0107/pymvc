@@ -687,12 +687,12 @@ class DuplicatedPathMappingException(PyMVCApplicationException):
         self,
         http_method: http.HTTPMethod,
         path: str,
-        clazz: type,
+        class_name: str,
         prev_method_name: str,
         current_method_name: str,
     ):
         super().__init__(
-            f'duplication of path mapping detected. {http_method=} {path=} class={clazz.__name__} prev_method={prev_method_name} current_method={current_method_name}'
+            f'duplication of path mapping detected. {http_method=} {path=} class={class_name} prev_method={prev_method_name} current_method={current_method_name}'
         )
 
 
@@ -718,7 +718,7 @@ def controller(base_path: str = ''):
                         raise DuplicatedPathMappingException(
                             http_method,
                             path,
-                            cls,
+                            cls.__name__,
                             method_name,
                             mapping[path][1],
                         )

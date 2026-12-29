@@ -25,6 +25,21 @@ class RouterException(Exception):
         super().__init__(detail)
 
 
+class DuplicatedRouteException(RouterException):
+    def __init__(
+        self,
+        http_method: http.HTTPMethod,
+        path: str,
+        prev_class_name: str,
+        prev_method_name: str,
+        current_class_name: str,
+        current_method_name: str,
+    ):
+        super().__init__(
+            f'duplication of route detected. {http_method=} prev_class={prev_class_name} prev_method={prev_method_name} current_class={current_class_name} current_method={current_method_name}'
+        )
+
+
 class InvalidURLParamTypeException(RouterException):
     def __init__(self, type_name: str):
         super().__init__(f'invalid URL param type. {type_name=}')
@@ -121,9 +136,13 @@ class Router:
         ) -> Optional['Router.CompiledRoute.MatchResult']:
             if self.__compiled_route is None:
                 raise RouterException(
-                        f'route has not compiled. class={self.__class__.__name__}'
+                    f'route has not compiled. class={self.__class__.__name__}'
                 )
             return self.__compiled_route.fullmatch(req_path)
+
+        @property
+        def path(self) -> str:
+            return self.__path
 
         @property
         def clazz(self) -> type:
@@ -154,6 +173,12 @@ class Router:
         def __init__(self, http_method: http.HTTPMethod):
             self.__http_method: http.HTTPMethod = http_method
             self.__routes: list[Router.Route] = []
+
+        def searchRoute(self, path: str) -> Optional['Router.Route']:
+            for route in self.__routes:
+                if path == route.path:
+                    return route
+            return None
 
         def add(self, path: str, action: tuple[type, str]):
             route = Router.Route(path, action)
@@ -212,6 +237,17 @@ class Router:
         self, http_method: http.HTTPMethod, path: str, action: tuple[type, str]
     ):
         routes: Router.Routes = self.__get_routes(http_method)
+
+        if (prev_route := routes.searchRoute(path)) is not None:
+            raise DuplicatedRouteException(
+                http_method,
+                path,
+                prev_route.clazz.__name__,
+                prev_route.method_name,
+                action[0].__name__,
+                action[1],
+            )
+
         routes.add(path, action)
 
         if http_method == http.HTTPMethod.GET:

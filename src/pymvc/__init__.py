@@ -61,6 +61,7 @@ from .pymvc import (
 from .router import (
     PATH_CAPTURE_PATTERN,
     URL_PARAM_CAPTURE_PATTERN_SUPPLIER,
+    DuplicatedRouteException,
     InvalidURLParamTypeException,
     RouteNotExistException,
     Router,
@@ -85,6 +86,7 @@ __all__ = [
     'DispatcherHolder',
     'DispatcherNotRegisteredException',
     'DuplicatedPathMappingException',
+    'DuplicatedRouteException',
     'File',
     'GETRequestHandler',
     'HEADRequestHandler',
