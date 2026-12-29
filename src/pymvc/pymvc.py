@@ -360,6 +360,10 @@ class View(ActionResult):
         _bytes = self.__renderToBytes('utf-8')
         return io.BytesIO(_bytes), len(_bytes)
 
+    @property
+    def contentType(self) -> str:
+        raise NotImplementedError('must override in subclass')
+
 
 class Html(View):
     @property
@@ -651,9 +655,7 @@ class PyMVCHTTPHandler:
 
 class PyMVCApplicationException(Exception):
     def __init__(self, detail: str):
-        super().__init__(
-            f'PyMVCApplication exception occures. detail:\n\tf{detail}'
-        )
+        super().__init__(f'PyMVCApplication exception occures. {detail=}')
 
 
 def _path_mapping(
@@ -775,7 +777,7 @@ class PyMVCApplication:
         self, module: Module, *, fw_loglevel: int = logging.INFO
     ):
         self.__module_tree = self.__create_module_tree(module)
-        self.__router = self.__create_router(self.__module_tree)
+        self.__router = self.__create_router()
         self.__middleware_chain = Middleware.Chain()
         self.__logger = self.__create_logger(fw_loglevel)
         self.__dispatcher_holder = DispatcherHolder()
@@ -828,7 +830,9 @@ class PyMVCApplication:
             for route in routes:
                 if not self.__dispatcher_holder.hasRegistered(route.clazz):
                     dispatcher = Dispatcher(route.clazz)
-                    self.__dispatcher_holder.addDispatcher(dispatcher)
+                    self.__dispatcher_holder.addDispatcher(
+                        route.clazz, dispatcher
+                    )
 
     def use(self, middleware: Middleware):
         self.__middleware_chain.append(middleware)
@@ -844,9 +848,12 @@ class PyMVCApplication:
     def run(
         cls, module: Module, *, fw_loglevel: int = logging.INFO
     ) -> 'PyMVCApplication':
-        app = PyMVCApplication(module, fw_loglevel=fw_loglevel)
-        app.prepare()
-        return app
+        try:
+            app = PyMVCApplication(module, fw_loglevel=fw_loglevel)
+            app.prepare()
+            return app
+        except Exception as e:
+            raise PyMVCApplicationException(str(e)) from e
 
     @property
     def logger(self) -> logging.Logger:

@@ -1,20 +1,22 @@
+import http
 import logging
-import shutil
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urljoin
 
 from pymvc import (
+    BadRequestException,
     HTTPException,
     PyMVCApplication,
+    PyMVCApplicationException,
     PyMVCHTTPDataType,
+    PyMVCHTTPHandler,
     PyMVCHTTPRequest,
-    PyMVCHTTPRequestHandler,
     PyMVCHTTPResponse,
 )
 
 
 class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
-    def __getPyMVCHTTPRequestHandler(self) -> PyMVCHTTPRequestHandler:
+    def __getPyMVCHTTPHandler(self) -> PyMVCHTTPHandler:
         return BuiltInServerHTTPRequestHandler._handler
 
     def __getLogger(self) -> logging.Logger:
@@ -32,18 +34,21 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
     def __create_request(self) -> PyMVCHTTPRequest:
         url = self.__build_url()
 
-        return PyMVCHTTPRequest(
-            url,
-            data_type=PyMVCHTTPDataType.FILELIKE,
-            data=self.rfile,
-            headers=dict(self.headers.items()),
-            method=self.command,
-            client_address=self.client_address,
-            content_length=self.headers.get('Content-Length'),
-        )
+        try:
+            return PyMVCHTTPRequest(
+                url,
+                data_type=PyMVCHTTPDataType.FILELIKE,
+                data=self.rfile,
+                headers=dict(self.headers.items()),
+                method=http.HTTPMethod(self.command),
+                client_address=self.client_address,
+                content_length=self.headers.get('Content-Length'),
+            )
+        except PyMVCHTTPRequest.ParseRequestBodyException as e:
+            raise BadRequestException(str(e))
 
     def __handleRequest(self, req: PyMVCHTTPRequest):
-        req_handler = self.__getPyMVCHTTPRequestHandler()
+        req_handler = self.__getPyMVCHTTPHandler()
         res = BuiltInServerHTTPResponse(req_handler.handleRequest(req))
         res.sendResponse(self)
 
@@ -53,7 +58,7 @@ class BuiltInServerHTTPRequestHandler(BaseHTTPRequestHandler):
         except HTTPException as e:
             self.log_exception('HTTPException has occured.')
             self.send_error(e.code, e.phrase)
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.log_exception('Unhandled Exception has occured.')
             self.send_error(500, self.responses[500][0])
 
@@ -93,16 +98,24 @@ class BuiltInServerHTTPResponse:
         self.__pymvcRes.copyData(handler.wfile)
 
 
+class BuiltInServerException(Exception):
+    def __init__(self, detail):
+        super().__init__(f'BuiltInServer exception occures. {detail=}')
+
+
 class BuiltInServer:
     def __init__(self, server_name: str, server_port: int):
         self.__server_name = server_name
         self.__server_port = server_port
 
     def start(self, app: PyMVCApplication):
-        handler_cls = BuiltInServerHTTPRequestHandler
-        handler_cls._handler = app.request_handler
-        handler_cls._logger = app.logger
-        self.__start_server(handler_cls)
+        try:
+            handler_cls = BuiltInServerHTTPRequestHandler
+            handler_cls._handler = app.createPyMVCHTTPHandler()
+            handler_cls._logger = app.logger
+            self.__start_server(handler_cls)
+        except Exception as e:
+            raise BuiltInServerException(str(e)) from e
 
     def __start_server(self, handler_cls):
         server_address = (self.__server_name, self.__server_port)
@@ -111,21 +124,25 @@ class BuiltInServer:
 
 
 if __name__ == '__main__':
-    from pymvc import Module, View, controller, get
+    from pymvc import Html, Module, controller, get
 
-    @controller('/')
+    @controller()
     class IndexController:
-        @get()
-        def index(self) -> View:
+        @get('/')
+        def index(self) -> Html:
             def renderer(value: str) -> str:
                 return f'<html><div><p>{value}</p></div></html>'
 
-            return View(renderer, {'value': 'pymvc'})
+            return Html(renderer, {'value': 'pymvc'})
+
+        # @get('/dl')
+        # def download(self) -> File:
+        #     pass
 
     class IndexModule(Module):
         def controllers(self):
             return [IndexController]
 
     server = BuiltInServer('localhost', 8888)
-    app = PyMVCApplication(IndexModule())
+    app = PyMVCApplication.run(IndexModule())
     server.start(app)
