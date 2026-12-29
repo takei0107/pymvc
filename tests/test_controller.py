@@ -106,7 +106,9 @@ def test_controller_rejects_duplicate_path_for_same_http_method():
 
 
 def test_controller_action_params_returns_request_for_base_and_subclass_types():
-    request = SpecializedRequest('http://example.test/items', method='GET')
+    request = SpecializedRequest(
+        'http://example.test/items', method=http.HTTPMethod.GET
+    )
     action_params = ControllerActionParams(request, Headers())
 
     assert action_params.getSupportedArgsObject(PyMVCHTTPRequest) is request
@@ -114,7 +116,9 @@ def test_controller_action_params_returns_request_for_base_and_subclass_types():
 
 
 def test_controller_action_params_returns_headers_for_headers_type():
-    request = PyMVCHTTPRequest('http://example.test/items', method='GET')
+    request = PyMVCHTTPRequest(
+        'http://example.test/items', method=http.HTTPMethod.GET
+    )
     headers = Headers()
     action_params = ControllerActionParams(request, headers)
 
@@ -125,7 +129,9 @@ def test_controller_action_params_returns_headers_for_headers_type():
 def test_controller_action_params_returns_none_for_unsupported_type(
     unsupported_type,
 ):
-    request = PyMVCHTTPRequest('http://example.test/items', method='GET')
+    request = PyMVCHTTPRequest(
+        'http://example.test/items', method=http.HTTPMethod.GET
+    )
     action_params = ControllerActionParams(request, Headers())
 
     assert action_params.getSupportedArgsObject(unsupported_type) is None

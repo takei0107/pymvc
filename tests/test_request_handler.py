@@ -112,7 +112,9 @@ def make_app(middlewares=(), method_name: str = 'handle'):
     )
 
 
-def make_request(method: str = 'GET') -> PyMVCHTTPRequest:
+def make_request(
+    method: http.HTTPMethod = http.HTTPMethod.GET,
+) -> PyMVCHTTPRequest:
     return PyMVCHTTPRequest('http://example.test/resource', method=method)
 
 
@@ -171,7 +173,7 @@ def test_internal_handler_returns_response_for_each_http_method(
 ):
     app = make_app()
 
-    response = handler_type(app)(make_request(method.value))
+    response = handler_type(app)(make_request(method))
 
     assert response.code == 200
     assert response_body(response) == method.value.encode()
@@ -181,7 +183,7 @@ def test_handler_converts_unsupported_http_method_to_method_not_allowed():
     handler = PyMVCHTTPHandler(make_app())
 
     with pytest.raises(MethodNotAllowedException) as exc_info:
-        handler.handleRequest(make_request('PATCH'))
+        handler.handleRequest(make_request(http.HTTPMethod.PATCH))
 
     assert exc_info.value.code == 405
 

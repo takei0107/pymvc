@@ -1,0 +1,123 @@
+import http
+import io
+
+import pytest
+
+from pymvc import (
+    HTTPRequest,
+    PyMVCHTTPDataType,
+    PyMVCHTTPRequest,
+)
+
+
+def test_http_request_properties_match_url_and_client_address():
+    request = HTTPRequest(
+        'https://example.test/catalog/books?tag=python&tag=web#results',
+        method=http.HTTPMethod.POST,
+        client_address=('192.0.2.10', 4321),
+    )
+
+    assert request.path == '/catalog/books'
+    assert request.scheme == 'https'
+    assert request.query_raw == 'tag=python&tag=web'
+    assert request.queries == {'tag': ['python', 'web']}
+    assert request.fragment_part == 'results'
+    assert request.client_host == '192.0.2.10'
+    assert request.client_port == 4321
+    assert request.get_method() == http.HTTPMethod.POST.name
+
+
+def test_http_request_without_query_has_empty_query_properties():
+    request = HTTPRequest(
+        'https://example.test/catalog/books#details',
+        method=http.HTTPMethod.GET,
+    )
+
+    assert request.path == '/catalog/books'
+    assert request.query_raw == ''
+    assert request.queries == {}
+    assert request.fragment_part == 'details'
+    assert request.client_host is None
+    assert request.client_port is None
+
+
+def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
+    request = PyMVCHTTPRequest(
+        'http://example.test/form?mode=edit#main',
+        method=http.HTTPMethod.POST,
+        client_address=('198.51.100.7', 8080),
+        content_length=0,
+    )
+
+    assert request.path == '/form'
+    assert request.scheme == 'http'
+    assert request.query_raw == 'mode=edit'
+    assert request.queries == {'mode': ['edit']}
+    assert request.fragment_part == 'main'
+    assert request.client_host == '198.51.100.7'
+    assert request.client_port == 8080
+    assert request.get_method() == http.HTTPMethod.POST.name
+    assert request.forms is None
+    assert request.content_length == 0
+
+
+@pytest.mark.parametrize(
+    ('data_type', 'data_factory'),
+    [
+        (PyMVCHTTPDataType.BYTES, lambda body: body),
+        (PyMVCHTTPDataType.BYTESLIKE, lambda body: bytearray(body)),
+        (PyMVCHTTPDataType.FILELIKE, lambda body: io.BytesIO(body)),
+    ],
+    ids=['bytes', 'byteslike', 'filelike'],
+)
+def test_form_urlencoded_body_is_parsed_for_supported_data_types(
+    data_type, data_factory
+):
+    body = b'name=alice&tag=python&tag=web'
+    request = PyMVCHTTPRequest(
+        'http://example.test/form',
+        data_type=data_type,
+        data=data_factory(body),
+        headers={'Content-Type': 'application/x-www-form-urlencoded'},
+        method=http.HTTPMethod.POST,
+        content_length=len(body),
+    )
+
+    assert request.forms == {
+        'name': ['alice'],
+        'tag': ['python', 'web'],
+    }
+    assert request.content_length == len(body)
+
+
+def test_form_urlencoded_body_rejects_unsupported_data_type():
+    body = b'name=alice'
+
+    with pytest.raises(
+        PyMVCHTTPRequest.ParseRequestBodyException,
+        match='unexpected RequestDataType',
+    ):
+        PyMVCHTTPRequest(
+            'http://example.test/form',
+            data_type=object(),
+            data=body,
+            headers={'Content-Type': 'application/x-www-form-urlencoded'},
+            method=http.HTTPMethod.POST,
+            content_length=len(body),
+        )
+
+
+def test_form_urlencoded_body_rejects_invalid_utf8():
+    body = b'name=\xff'
+
+    with pytest.raises(PyMVCHTTPRequest.ParseRequestBodyException) as exc_info:
+        PyMVCHTTPRequest(
+            'http://example.test/form',
+            data_type=PyMVCHTTPDataType.BYTES,
+            data=body,
+            headers={'Content-Type': 'application/x-www-form-urlencoded'},
+            method=http.HTTPMethod.POST,
+            content_length=len(body),
+        )
+
+    assert isinstance(exc_info.value.__cause__, UnicodeDecodeError)

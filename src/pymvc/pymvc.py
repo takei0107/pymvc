@@ -125,7 +125,7 @@ class HTTPRequest(Request):
         headers: dict | None = None,
         origin_req_host: str | None = None,
         unverifiable: bool = False,
-        method: str | None = None,
+        method: http.HTTPMethod | None = None,
         client_address: tuple[str, int] | None = None,
     ):
         super().__init__(
@@ -134,7 +134,7 @@ class HTTPRequest(Request):
             headers if headers is not None else {},
             origin_req_host,
             unverifiable,
-            method,
+            method.name,
         )
         self.__parse_url()
         self.__client_host = (
@@ -153,7 +153,7 @@ class HTTPRequest(Request):
         try:
             self.__queries = parse_qs(self.__query_raw, strict_parsing=True)
         except ValueError as e:
-            raise BadRequestException('urllib.parse_qs() failed') from e
+            raise BadRequestException('urllib.parse_qs failed') from e
 
     @property
     def path(self) -> str:
@@ -185,17 +185,21 @@ class HTTPRequest(Request):
 
 
 class PyMVCHTTPRequest(HTTPRequest):
+    class ParseRequestBodyException(Exception):
+        def __init__(self, detail):
+            super().__init__(f'parse of request body failed. {detail=}')
+
     def __init__(
         self,
         url: str,
         data_type: PyMVCHTTPDataType | None = None,
         data=None,
         headers: dict | None = None,
-        origin_req_host=None,
+        origin_req_host: str | None = None,
         unverifiable=False,
-        method=None,
+        method: http.HTTPMethod | None = None,
         client_address: tuple[str, int] | None = None,
-        content_length: int | None = None,
+        content_length: int = 0,
     ):
         super().__init__(
             url,
@@ -211,38 +215,58 @@ class PyMVCHTTPRequest(HTTPRequest):
         self.__forms: dict[str, list[str]] = None
         self.__parse_body()
 
-    def __parse_body(self):
-        if (
+    def __can_process_data(self) -> bool:
+        return not (
             self.data is None
             or self.__data_type is None
-            or self.__content_length is None
-        ):
+            or self.__content_length == 0
+        )
+
+    def __parse_body(self):
+        if not self.__can_process_data():
             return
 
-        if self.headers['Content-Type'] == 'application/x-www-form-urlencoded':
+        content_type = self.get_header('Content-type')
+        if content_type == 'application/x-www-form-urlencoded':
             self.__parse_form_urlencoded_data()
-        elif self.headers['Content-Type'].startswith('multipart/form-data;'):
+        elif content_type is not None and content_type.startswith(
+            'multipart/form-data;'
+        ):
             self.__parse_multipart_form_data()
 
     def __parse_form_urlencoded_data(self):
-        match self.__data_type:
-            case PyMVCHTTPDataType.BYTES | PyMVCHTTPDataType.BYTESLIKE:
-                self.__forms = parse_qs(self.data.decode('utf-8'))
-            case PyMVCHTTPDataType.FILELIKE:
-                buf_reader = (
-                    self.data
-                    if isinstance(self.data, io.BufferedIOBase)
-                    else io.BufferedReader(self.data)
-                )
-                bytearray = Utils.read_into_bytearray(
-                    buf_reader, self.__content_length
-                )
-                self.__forms = parse_qs(bytearray.decode('utf-8'))
-            case _:
-                raise TypeError('unexpected RequestDataType')
+        if not self.__can_process_data():
+            return
+
+        try:
+            match self.__data_type:
+                case PyMVCHTTPDataType.BYTES | PyMVCHTTPDataType.BYTESLIKE:
+                    self.__forms = parse_qs(self.data.decode('utf-8'))
+                case PyMVCHTTPDataType.FILELIKE:
+                    buf_reader = (
+                        self.data
+                        if isinstance(self.data, io.BufferedIOBase)
+                        else io.BufferedReader(self.data)
+                    )
+                    bytearray = Utils.read_into_bytearray(
+                        buf_reader, self.__content_length
+                    )
+                    self.__forms = parse_qs(bytearray.decode('utf-8'))
+                case _:
+                    raise TypeError('unexpected RequestDataType')
+        except Exception as e:
+            raise PyMVCHTTPRequest.ParseRequestBodyException(str(e)) from e
 
     def __parse_multipart_form_data(self):
         raise NotImplementedError('must override in subclass')
+
+    @property
+    def forms(self) -> dict[str, list[str]] | None:
+        return self.__forms
+
+    @property
+    def content_length(self) -> int:
+        return self.__content_length
 
 
 class Headers:
