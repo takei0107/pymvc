@@ -629,12 +629,42 @@ class PyMVCApplicationException(Exception):
         )
 
 
+def _path_mapping(
+    func: typing.Callable, path: str, http_method: http.HTTPMethod
+):
+    func._route: dict[str, http.HTTPMethod] = {
+        'path': path,
+        'http_method': http_method,
+    }
+
+
 def get(path: str = ''):
     def decorator(func):
-        func._route: dict[str, http.HTTPMethod] = {
-            'path': path,
-            'http_method': http.HTTPMethod.GET,
-        }
+        _path_mapping(func, path, http.HTTPMethod.GET)
+        return func
+
+    return decorator
+
+
+def post(path: str = ''):
+    def decorator(func):
+        _path_mapping(func, path, http.HTTPMethod.POST)
+        return func
+
+    return decorator
+
+
+def put(path: str = ''):
+    def decorator(func):
+        _path_mapping(func, path, http.HTTPMethod.PUT)
+        return func
+
+    return decorator
+
+
+def delete(path: str = ''):
+    def decorator(func):
+        _path_mapping(func, path, http.HTTPMethod.DELETE)
         return func
 
     return decorator
@@ -642,7 +672,6 @@ def get(path: str = ''):
 
 CONTROLLABLE_HTTP_METHOD = [
     http.HTTPMethod.GET,
-    http.HTTPMethod.HEAD,
     http.HTTPMethod.POST,
     http.HTTPMethod.PUT,
     http.HTTPMethod.DELETE,
@@ -651,11 +680,25 @@ CONTROLLABLE_HTTP_METHOD = [
 
 class NotControllableHTTPMethodExcption(PyMVCApplicationException):
     def __init__(self, http_method: http.HTTPMethod):
-        super().__init__(f'HTTP Method:{http_method.name} is not controllable')
+        super().__init__(f'HTTP-Method:{http_method.name} is not controllable')
+
+
+class DuplicatedPathMappingException(PyMVCApplicationException):
+    def __init__(
+        self,
+        http_method: http.HTTPMethod,
+        path: str,
+        clazz: type,
+        prev_method_name: str,
+        current_method_name: str,
+    ):
+        super().__init__(
+            f'duplication of path mapping detected. {http_method=} {path=} class={clazz.__name__} prev_method={prev_method_name} current_method={current_method_name}'
+        )
 
 
 def controller(base_path: str = ''):
-    def controllable(http_method: str) -> bool:
+    def controllable(http_method: http.HTTPMethod) -> bool:
         return http_method in CONTROLLABLE_HTTP_METHOD
 
     def decorator(cls):
@@ -669,8 +712,15 @@ def controller(base_path: str = ''):
                     if not controllable(http_method):
                         raise NotControllableHTTPMethodExcption(http_method)
 
-                    table = routes.setdefault(http_method, {})
-                    table[base_path + route['path']] = (cls, method_name)
+                    mapping = routes.setdefault(http_method, {})
+                    path = base_path + route['path']
+
+                    if path in mapping:
+                        raise DuplicatedPathMappingException(
+                            http_method, path, cls, method_name, mapping[path][1]
+                        )
+
+                    mapping[path] = (cls, method_name)
             return routes
 
         cls._get_routes = get_routes

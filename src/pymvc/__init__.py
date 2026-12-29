@@ -22,6 +22,7 @@ from .pymvc import (
     ControllerActionParams,
     CssFile,
     DELETERequestHandler,
+    DuplicatedPathMappingException,
     File,
     GETRequestHandler,
     Headers,
@@ -52,7 +53,10 @@ from .pymvc import (
     Utils,
     View,
     controller,
+    delete,
     get,
+    post,
+    put,
 )
 from .router import (
     PATH_CAPTURE_PATTERN,
@@ -80,6 +84,7 @@ __all__ = [
     'DispatcherException',
     'DispatcherHolder',
     'DispatcherNotRegisteredException',
+    'DuplicatedPathMappingException',
     'File',
     'GETRequestHandler',
     'HEADRequestHandler',
@@ -124,6 +129,9 @@ __all__ = [
     'View',
     'args_attributes',
     'controller',
+    'delete',
     'get',
     'is_valid_url_param_type',
+    'post',
+    'put',
 ]
