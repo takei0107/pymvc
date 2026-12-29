@@ -9,28 +9,28 @@ class DispatcherException(Exception):
 class MethodNotExistException(DispatcherException):
     def __init__(self, class_name: str, method_name: str):
         super().__init__(
-            f'method does not exist. class:{class_name}, method:{method_name}'
+            f'method does not exist. class={class_name}, method={method_name}'
         )
 
 
 class NothingReturnTypeHintException(DispatcherException):
     def __init__(self, class_name: str, method_name: str):
         super().__init__(
-            f'method does not have type hint of return type. class:{class_name}, method:{method_name}'
+            f'method does not have type hint of return type. class={class_name}, method={method_name}'
         )
 
 
 class InvalidReturnTypeException(DispatcherException):
     def __init__(self, class_name: str, method_name: str):
         super().__init__(
-            f'return type of method is invalid. class:{class_name}, method:{method_name}'
+            f'return type of method is invalid. class={class_name}, method={method_name}'
         )
 
 
 class MethodInvokeException(DispatcherException):
     def __init__(self, class_name: str, method_name: str, cause: Exception):
         super().__init__(
-            f'method invoke failed. class:{class_name}, method:{method_name}. cause={str(cause)}'
+            f'method invoke failed. class={class_name}, method={method_name}. cause={cause}'
         )
 
 
@@ -84,3 +84,26 @@ class Dispatcher:
             and isinstance(method_return_type, type)
             and issubclass(method_return_type, expected_type)
         )
+
+
+class DispatcherNotRegisteredException(DispatcherException):
+    def __init__(self, clazz: type):
+        super().__init__(f'dispatcher for {clazz.__name__} has not registered')
+
+
+class DispatcherHolder:
+    def __init__(self):
+        self.__mapping: dict[type, Dispatcher] = {}
+
+    def addDispatcher(self, clazz: type, dispatcher: Dispatcher):
+        self.__mapping[clazz] = dispatcher
+
+    def hasRegistered(self, clazz: type) -> bool:
+        return clazz in self.__mapping
+
+    def getDispatcher(self, clazz: type) -> Dispatcher:
+        try:
+            return self.__mapping[clazz]
+        except KeyError:
+            raise DispatcherNotRegisteredException(clazz)
+

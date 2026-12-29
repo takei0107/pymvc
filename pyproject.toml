@@ -3,3 +3,7 @@ line-length = 80
 
 [tool.ruff.format]
 quote-style = "single"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

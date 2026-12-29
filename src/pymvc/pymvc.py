@@ -3,11 +3,20 @@ import http
 import io
 import logging
 import shutil
-import sys
 import typing
 from email.message import Message
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
+
+from .action import Action, ActionParams, ActionResult
+from .dispatcher import Dispatcher, DispatcherHolder
+from .logging import LoggerBuilder
+from .module import Module, ModuleTree
+from .router import (
+    RouteNotExistException,
+    Router,
+    UnsupportedHTTPMethodException,
+)
 
 
 class Utils:
@@ -236,12 +245,23 @@ class PyMVCHTTPRequest(HTTPRequest):
         raise NotImplementedError('must override in subclass')
 
 
+class Headers:
+    def __init__(self):
+        self.__headers: dict[str, tuple[str, dict[str, str]]] = {}
+
+    def add(self, name: str, value: str, params: dict[str, str]):
+        self.__headers[name] = (value, params)
+
+    def toDict(self) -> dict[str, tuple[str, dict[str, str]]]:
+        return self.__headers
+
+
 class PyMVCHTTPResponse:
     def __init__(
         self,
         code: int,
         phrase: str,
-        headers: dict | None = None,
+        headers: Headers | None = None,
         data_reader=None,
     ):
         self.__code = code
@@ -249,8 +269,9 @@ class PyMVCHTTPResponse:
         self.__headers = Message()
         self.__data_reader = data_reader
 
-        for name, value in headers.items():
-            self.__headers.add_header(name, value)
+        for name, value_and_params in headers.toDict().items():
+            value, params = value_and_params
+            self.__headers.add_header(name, value, **params)
 
     def add_header(self, name, value, **params):
         self.__headers.add_header(name, value, **params)
@@ -275,51 +296,24 @@ class PyMVCHTTPResponse:
             yield chunk
 
 
-class RouteNotExistException(Exception):
-    def __init__(self, http_method: str, path: str):
-        super().__init__(f"route of {http_method}:{path} doesn't exist")
+class ControllerActionParams(ActionParams):
+    def __init__(self, req: PyMVCHTTPRequest, headers: Headers):
+        self.__req = req
+        self.__headers = headers
 
+    def getSupportedArgsObject(self, arg_type: type) -> typing.Any:
+        if self.__is_pymvc_http_request_subclass(arg_type):
+            return self.__req
+        elif self.__is_headers_type(arg_type):
+            return self.__headers
+        else:
+            return None
 
-class Router:
-    def __init__(self):
-        self.__routes_by_http_method: dict[
-            http.HTTPMethod, dict[str, tuple[type, str]]
-        ] = {
-            http.HTTPMethod.GET: {},
-            http.HTTPMethod.HEAD: {},
-            http.HTTPMethod.POST: {},
-            http.HTTPMethod.PUT: {},
-            http.HTTPMethod.DELETE: {},
-        }
+    def __is_pymvc_http_request_subclass(self, arg_type: type) -> bool:
+        return issubclass(arg_type, PyMVCHTTPRequest)
 
-    def register(
-        self, http_method: http.HTTPMethod, path: str, route: tuple[type, str]
-    ):
-        routes = self.__routes_by_http_method[http_method]
-        routes[path] = route
-
-        if http_method == http.HTTPMethod.GET:
-            self.__routes_by_http_method[http.HTTPMethod.HEAD][path] = route
-
-    def resolve(self, req: PyMVCHTTPRequest) -> tuple[type, str]:
-        http_method = req.get_method()
-        path = req.path
-
-        try:
-            routes = self.__routes_by_http_method[http_method]
-        except KeyError as e:
-            raise MethodNotAllowedException(str(e)) from e
-
-        route = routes.get(path)
-        if route is None:
-            raise RouteNotExistException(http_method, path)
-
-        return route
-
-
-class ActionResult:
-    def toReader(self) -> (io.RawIOBase, int):
-        raise NotImplementedError('must override in subclass')
+    def __is_headers_type(self, arg_type: type) -> bool:
+        return arg_type is Headers
 
 
 class View(ActionResult):
@@ -340,24 +334,62 @@ class View(ActionResult):
         return io.BytesIO(_bytes), len(_bytes)
 
 
+class Html(View):
+    @property
+    def contentType(self) -> str:
+        return 'text/html'
+
+
+class Json(View):
+    @property
+    def contentType(self) -> str:
+        return 'application/json'
+
+
 class File(ActionResult):
     def __init__(self, src_stream: io.RawIOBase, length: int):
         self.__src_stream = src_stream
         self.__length = length
+        self.__disposition = 'inline'
+        self.__filename = None
+
+    def disposition_inline(self) -> 'File':
+        self.__disposition = 'inline'
+        return self
+
+    def disposition_attachment(self) -> 'File':
+        self.__disposition = 'attachment'
+        return self
+
+    def filename(self, name: str) -> 'File':
+        self.__filename = name
+        return self
 
     def toReader(self) -> (io.RawIOBase, int):
         return self.__src_stream, self.__length
 
+    def toContentDispositionHeaderValue(self) -> tuple[str, dict[str, str]]:
+        """return tuple[value:str, params:dict[name:str, value:str]]"""
+        params = (
+            {'filename': self.__filename} if self.__filename is not None else {}
+        )
+        return self.__disposition, params
 
-class Dispatcher:
-    def __init__(self, clazz: type, *args: any, **kwargs: any):
-        self.__instance = clazz(*args, **kwargs)
+    @property
+    def contentType(self) -> str:
+        return 'application/octet-stream'
 
-    def distpachMethod(
-        self, method_name: str, *args: any, **kwargs: any
-    ) -> ActionResult:
-        method = getattr(self.__instance, method_name)
-        return method(*args, **kwargs)
+
+class TextFile(File):
+    @property
+    def contentType(self) -> str:
+        return 'text/plain'
+
+
+class CssFile(File):
+    @property
+    def contentType(self) -> str:
+        return 'text/css'
 
 
 class Middleware:
@@ -370,6 +402,10 @@ class Middleware:
             @property
             def next(self):
                 return self.__next
+
+            @next.setter
+            def next(self, unit):
+                self.__next = unit
 
             @property
             def value(self):
@@ -413,29 +449,154 @@ class Middleware:
         ... response handling
         return res
         """
+        raise NotImplementedError('must override in subclass')
 
 
-class PyMVCHTTPRequestHandler:
-    def __init__(self, router: Router, middleware_chain: Middleware.Chain):
-        self.__router = router
-        self.__middleware_chain = middleware_chain
+class HTTPRequestHandlerException(Exception):
+    def __init__(self, detail: str):
+        super().__init__(detail)
+
+
+class UnhandledHTTPMethodException(HTTPRequestHandlerException):
+    def __init__(self, http_method: http.HTTPMethod | str):
+        super().__init__(f'unhandled HTTP method. {http_method=}')
+
+
+class InternalHTTPRequestHandler:
+    def __init__(self, app: 'PyMVCApplication', http_method: http.HTTPMethod):
+        self._app: PyMVCApplication = app
+        self._http_method: http.HTTPMethod = http_method
+
+    def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        raise NotImplementedError('must override in subclass')
+
+    def _select_route(self, req: PyMVCHTTPRequest) -> Router.SelectedRoute:
+        return self._app.router.resolve(self._http_method, req.path)
+
+    def getAction(
+        self, req: PyMVCHTTPRequest, action_params: ControllerActionParams
+    ) -> Action:
+        selected_route = self._select_route(req)
+
+        return Action(selected_route, action_params)
+
+    def addContentLengthHeader(self, headers: Headers, lengh: int):
+        headers.add('Content-Length', str(lengh), {})
+
+
+class GETRequestHandler(InternalHTTPRequestHandler):
+    def __init__(self, app: 'PyMVCApplication'):
+        super().__init__(app, http.HTTPMethod.GET)
+
+    def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        headers: Headers = Headers()
+
+        action = self.getAction(req, ControllerActionParams(req, headers))
+        result = action.dispatch(self._app.dispatcherHolder)
+
+        reader, content_length = result.toReader()
+        self.addContentLengthHeader(headers, content_length)
+
+        res = PyMVCHTTPResponse(
+            *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
+        )
+
+        return res
+
+
+class POSTRequestHandler(InternalHTTPRequestHandler):
+    def __init__(self, app: 'PyMVCApplication'):
+        super().__init__(app, http.HTTPMethod.POST)
+
+    def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        headers: Headers = Headers()
+
+        action = self.getAction(req, ControllerActionParams(req, headers))
+        result = action.dispatch(self._app.dispatcherHolder)
+
+        reader, content_length = result.toReader()
+        self.addContentLengthHeader(headers, content_length)
+
+        res = PyMVCHTTPResponse(
+            *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
+        )
+
+        return res
+
+
+class HEADRequestHandler(InternalHTTPRequestHandler):
+    def __init__(self, app: 'PyMVCApplication'):
+        super().__init__(app, http.HTTPMethod.HEAD)
+
+    def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        headers: Headers = Headers()
+
+        action = self.getAction(req, ControllerActionParams(req, headers))
+        result = action.dispatch(self._app.dispatcherHolder)
+
+        reader, content_length = result.toReader()
+        self.addContentLengthHeader(headers, content_length)
+
+        res = PyMVCHTTPResponse(
+            *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
+        )
+
+        return res
+
+
+class PUTRequestHandler(InternalHTTPRequestHandler):
+    def __init__(self, app: 'PyMVCApplication'):
+        super().__init__(app, http.HTTPMethod.PUT)
+
+    def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        headers: Headers = Headers()
+
+        action = self.getAction(req, ControllerActionParams(req, headers))
+        result = action.dispatch(self._app.dispatcherHolder)
+
+        reader, content_length = result.toReader()
+        self.addContentLengthHeader(headers, content_length)
+
+        res = PyMVCHTTPResponse(
+            *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
+        )
+
+        return res
+
+
+class DELETERequestHandler(InternalHTTPRequestHandler):
+    def __init__(self, app: 'PyMVCApplication'):
+        super().__init__(app, http.HTTPMethod.DELETE)
+
+    def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
+        headers: Headers = Headers()
+
+        action = self.getAction(req, ControllerActionParams(req, headers))
+        result = action.dispatch(self._app.dispatcherHolder)
+
+        reader, content_length = result.toReader()
+        self.addContentLengthHeader(headers, content_length)
+
+        res = PyMVCHTTPResponse(
+            *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
+        )
+
+        return res
+
+
+class PyMVCHTTPHandler:
+    def __init__(self, app: 'PyMVCApplication'):
+        self.__app = app
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
-        def handler(req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
-            headers = {}
-
-            reader = None
-            if req.get_method() != http.HTTPMethod.HEAD:
-                result = self.__dispatch_action(req)
-                reader, content_length = result.toReader()
-                headers['Content-Length'] = str(content_length)
-
-            return PyMVCHTTPResponse(
-                *HTTPStatus.get(HTTPStatusKey.KEY_200_OK), headers, reader
-            )
-
         try:
-            return self.__middleware_chain.sequence(req, handler)
+            handler = self.__resolve_internal_handler(req)
+            return self.__app.middlewareChain.sequence(req, handler)
+        except (
+            UnhandledHTTPMethodException,
+            UnsupportedHTTPMethodException,
+        ) as e:
+            raise MethodNotAllowedException(str(e)) from e
         except RouteNotExistException as e:
             raise NotFoundException(str(e)) from e
         except HTTPException:
@@ -443,56 +604,22 @@ class PyMVCHTTPRequestHandler:
         except Exception as e:
             raise InternalServerErrorException(str(e)) from e
 
-    def __dispatch_action(self, req: PyMVCHTTPRequest) -> ActionResult:
-        controller_cls, method_name = self.__router.resolve(req)
-        dispatcher = Dispatcher(controller_cls)
-        return dispatcher.distpachMethod(method_name)
-
-    def __render_view(self, view: View) -> str:
-        return view.render()
-
-    def __create_response_body(self, view: View) -> (bytes, int):
-        data = view.renderToBytes()
-        return (data, len(data))
-
-
-class LoggerBuilder:
-    def __init__(self):
-        self.__logger_name = None
-        self.__handler = None
-        self.__formatter = None
-        self.__log_level = logging.INFO
-
-    def name(self, logger_name: str) -> 'LoggerBuilder':
-        self.__logger_name = logger_name
-        return self
-
-    def streamHandler(self, stream=None) -> 'LoggerBuilder':
-        self.__handler = logging.StreamHandler(stream)
-        return self
-
-    def stdoutHandler(self) -> 'LoggerBuilder':
-        return self.streamHandler(sys.stdout)
-
-    def stderrHandler(self) -> 'LoggerBuilder':
-        return self.streamHandler(sys.stderr)
-
-    def formatter(self, formatter: logging.Formatter) -> 'LoggerBuilder':
-        self.__formatter = formatter
-        return self
-
-    def logLevel(self, log_level: int) -> 'LoggerBuilder':
-        self.__log_level = log_level
-        return self
-
-    def build(self) -> logging.Logger:
-        logger = logging.getLogger(self.__logger_name)
-        logger.setLevel(self.__log_level)
-        handler = self.__handler
-        handler.setLevel(self.__log_level)
-        handler.setFormatter(self.__formatter)
-        logger.addHandler(handler)
-        return logger
+    def __resolve_internal_handler(
+        self, req: PyMVCHTTPRequest
+    ) -> InternalHTTPRequestHandler:
+        match req.get_method():
+            case http.HTTPMethod.GET:
+                return GETRequestHandler(self.__app)
+            case http.HTTPMethod.HEAD:
+                return HEADRequestHandler(self.__app)
+            case http.HTTPMethod.POST:
+                return POSTRequestHandler(self.__app)
+            case http.HTTPMethod.PUT:
+                return PUTRequestHandler(self.__app)
+            case http.HTTPMethod.DELETE:
+                return DELETERequestHandler(self.__app)
+            case _:
+                raise UnhandledHTTPMethodException(req.get_method())
 
 
 class PyMVCApplicationException(Exception):
@@ -523,8 +650,8 @@ CONTROLLABLE_HTTP_METHOD = [
 
 
 class NotControllableHTTPMethodExcption(PyMVCApplicationException):
-    def __init__(self, http_method: str):
-        super().__init__(f'HTTP Method:{http_method} is not controllable')
+    def __init__(self, http_method: http.HTTPMethod):
+        super().__init__(f'HTTP Method:{http_method.name} is not controllable')
 
 
 def controller(base_path: str = ''):
@@ -552,60 +679,6 @@ def controller(base_path: str = ''):
     return decorator
 
 
-class Module:
-    class InvalidControllerStatusException(PyMVCApplicationException):
-        def __init__(self, detail: str):
-            super().__init__(detail)
-
-    def imports(self) -> list['Module']:
-        """return list of Module instance"""
-        return []
-
-    def controllers(self) -> list[type]:
-        """return list of Controller class (not instance)"""
-        return []
-
-
-class ModuleTree:
-    class DetectDuplicationModuleException(PyMVCApplicationException):
-        def __init__(self, module_name: str):
-            super().__init__(f'detect duplication. Module:{module_name}')
-
-    class Node:
-        def __init__(self, module: Module):
-            self.__module: Module = module
-            self.__children: list[ModuleTree.Node] = []
-
-        def build(self, memo: set[type]):
-            for module in self.__module.imports():
-                if self.__detect_duplication(module, memo):
-                    raise ModuleTree.DetectDuplicationModuleException(
-                        module.__class__.__name__
-                    )
-                memo.add(type(module))
-                child_node = ModuleTree.Node(module)
-                child_node.build(memo)
-                self.__children.append(child_node)
-
-        def __detect_duplication(self, module: Module, memo: set[type]) -> bool:
-            return type(module) in memo
-
-        def consumeChildren(self, consumer: typing.Callable[[Module], None]):
-            for child_node in self.__children:
-                child_node.consumeChildren(consumer)
-            consumer(self.__module)
-
-    def __init__(self, top_module: Module):
-        self.__root: ModuleTree.Node = ModuleTree.Node(top_module)
-        self.__memo: set[type] = set()
-
-    def build(self):
-        self.__root.build(self.__memo)
-
-    def consumeNodes(self, consumer: typing.Callable[[Module], None]):
-        self.__root.consumeChildren(consumer)
-
-
 class PyMVCApplication:
     class InitializeException(PyMVCApplicationException):
         def __init__(self):
@@ -613,20 +686,27 @@ class PyMVCApplication:
 
     def __init__(self, module: Module, *, fw_loglevel: int = logging.INFO):
         try:
-            self.__module: Module = module
-            self.__module_tree: ModuleTree = ModuleTree(self.__module)
-            self.__module_tree.build()
-            self.__router: Router = Router()
-            self.__init_router()
-            self.__middleware_chain = Middleware.Chain()
-            self.__request_handler: PyMVCHTTPRequestHandler = (
-                PyMVCHTTPRequestHandler(self.__router, self.__middleware_chain)
-            )
-            self.__init_logger(fw_loglevel)
+            self.__init_application(module, fw_loglevel=fw_loglevel)
         except Exception as e:
             raise PyMVCApplication.InitializeException() from e
 
-    def __init_router(self):
+    def __init_application(
+        self, module: Module, *, fw_loglevel: int = logging.INFO
+    ):
+        self.__module_tree = self.__create_module_tree(module)
+        self.__router = self.__create_router(self.__module_tree)
+        self.__middleware_chain = Middleware.Chain()
+        self.__logger = self.__create_logger(fw_loglevel)
+        self.__dispatcher_holder = DispatcherHolder()
+
+    def __create_module_tree(self, module: Module) -> ModuleTree:
+        module_tree: ModuleTree = ModuleTree(module)
+        module_tree.build()
+        return module_tree
+
+    def __create_router(self) -> Router:
+        router: Router = Router()
+
         def consumer(module: Module):
             for controller_cls in module.controllers():
                 if not hasattr(controller_cls, '_get_routes'):
@@ -635,10 +715,15 @@ class PyMVCApplication:
                     )
                 routes = controller_cls._get_routes()
                 for http_method, route in routes.items():
-                    for path, tpl in route.items():
-                        self.__router.register(http_method, path, tpl)
+                    for path, action in route.items():
+                        router.register(http_method, path, action)
 
         self.__module_tree.consumeNodes(consumer)
+
+        return router
+
+    def __compile_router(self):
+        self.__router.compileRoutes()
 
     def __create_app_log_formatter(self) -> logging.Formatter:
         return logging.Formatter(
@@ -646,8 +731,8 @@ class PyMVCApplication:
             datefmt='%Y-%m-%d %H:%M:%S',
         )
 
-    def __init_logger(self, loglevel: int):
-        self.__logger: logging.Logger = (
+    def __create_logger(self, loglevel: int) -> logging.Logger:
+        logger: logging.Logger = (
             LoggerBuilder()
             .name(self.__class__.__name__)
             .logLevel(loglevel)
@@ -655,17 +740,48 @@ class PyMVCApplication:
             .formatter(self.__create_app_log_formatter())
             .build()
         )
+        return logger
+
+    def __prepare_dispatch_holder(self):
+        for routes in self.__router.routes().values():
+            for route in routes:
+                if not self.__dispatcher_holder.hasRegistered(route.clazz):
+                    dispatcher = Dispatcher(route.clazz)
+                    self.__dispatcher_holder.addDispatcher(dispatcher)
 
     def use(self, middleware: Middleware):
         self.__middleware_chain.append(middleware)
 
-    @property
-    def request_handler(self) -> PyMVCHTTPRequestHandler:
-        return self.__request_handler
+    def prepare(self):
+        self.__compile_router()
+        self.__prepare_dispatch_holder()
+
+    def createPyMVCHTTPHandler(self) -> PyMVCHTTPHandler:
+        return PyMVCHTTPHandler(self)
+
+    @classmethod
+    def run(
+        cls, module: Module, *, fw_loglevel: int = logging.INFO
+    ) -> 'PyMVCApplication':
+        app = PyMVCApplication(module, fw_loglevel=fw_loglevel)
+        app.prepare()
+        return app
 
     @property
     def logger(self) -> logging.Logger:
         return self.__logger
+
+    @property
+    def router(self) -> Router:
+        return self.__router
+
+    @property
+    def middlewareChain(self) -> Middleware.Chain:
+        return self.__middleware_chain
+
+    @property
+    def dispatcherHolder(self) -> DispatcherHolder:
+        return self.__dispatcher_holder
 
 
 if __name__ == '__main__':

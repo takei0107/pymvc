@@ -1,6 +1,6 @@
 import pytest
 
-from dispatcher import (
+from pymvc import (
     Dispatcher,
     InvalidReturnTypeException,
     MethodInvokeException,

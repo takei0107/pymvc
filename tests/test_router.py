@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from router import (
+from pymvc import (
     PATH_CAPTURE_PATTERN,
     URL_PARAM_CAPTURE_PATTERN_SUPPLIER,
     InvalidURLParamTypeException,

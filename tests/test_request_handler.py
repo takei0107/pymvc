@@ -1,0 +1,216 @@
+import http
+import io
+from types import SimpleNamespace
+
+import pytest
+
+from pymvc import (
+    ActionResult,
+    DELETERequestHandler,
+    Dispatcher,
+    DispatcherHolder,
+    GETRequestHandler,
+    Headers,
+    HEADRequestHandler,
+    InternalServerErrorException,
+    MethodInvokeException,
+    MethodNotAllowedException,
+    Middleware,
+    POSTRequestHandler,
+    PUTRequestHandler,
+    PyMVCHTTPHandler,
+    PyMVCHTTPRequest,
+    Router,
+    args_attributes,
+)
+
+
+class ResponseResult(ActionResult):
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def toReader(self) -> tuple[io.RawIOBase, int]:
+        return io.BytesIO(self.body), len(self.body)
+
+    @property
+    def contentType(self) -> str:
+        return 'text/plain'
+
+
+class RequestHandlerController:
+    invocation_count = 0
+
+    @args_attributes('request', PyMVCHTTPRequest)
+    @args_attributes('headers', Headers)
+    def handle(self, request: PyMVCHTTPRequest, headers: Headers) -> ResponseResult:
+        type(self).invocation_count += 1
+        return ResponseResult(request.get_method().encode())
+
+    def fail(self) -> ResponseResult:
+        raise ValueError('request handler failed')
+
+
+class HeaderMiddleware(Middleware):
+    def __init__(self, name: str, value: str):
+        self.name = name
+        self.value = value
+
+    def apply(self, req, next):
+        response = next()
+        response.add_header(self.name, self.value)
+        return response
+
+
+class RecordingMiddleware(Middleware):
+    def __init__(self, name: str, events: list[str]):
+        self.name = name
+        self.events = events
+
+    def apply(self, req, next):
+        self.events.append(f'{self.name} before')
+        response = next()
+        self.events.append(f'{self.name} after')
+        return response
+
+
+class RaisingMiddleware(Middleware):
+    def __init__(self, name: str, events: list[str]):
+        self.name = name
+        self.events = events
+
+    def apply(self, req, next):
+        self.events.append(f'{self.name} before')
+        raise RuntimeError(f'{self.name} failed')
+
+
+def make_app(middlewares=(), method_name: str = 'handle'):
+    router = Router()
+    for method in (
+        http.HTTPMethod.GET,
+        http.HTTPMethod.POST,
+        http.HTTPMethod.PUT,
+        http.HTTPMethod.DELETE,
+    ):
+        router.register(
+            method, '/resource', (RequestHandlerController, method_name)
+        )
+    router.compileRoutes()
+
+    dispatcher_holder = DispatcherHolder()
+    dispatcher_holder.addDispatcher(
+        RequestHandlerController, Dispatcher(RequestHandlerController)
+    )
+
+    middleware_chain = Middleware.Chain()
+    for middleware in middlewares:
+        middleware_chain.append(middleware)
+
+    return SimpleNamespace(
+        router=router,
+        dispatcherHolder=dispatcher_holder,
+        middlewareChain=middleware_chain,
+    )
+
+
+def make_request(method: str = 'GET') -> PyMVCHTTPRequest:
+    return PyMVCHTTPRequest('http://example.test/resource', method=method)
+
+
+def response_body(response) -> bytes:
+    return b''.join(response.generateChunks())
+
+
+def test_handler_returns_expected_response_without_middleware():
+    handler = PyMVCHTTPHandler(make_app())
+
+    response = handler.handleRequest(make_request())
+
+    assert response.code == 200
+    assert response_body(response) == b'GET'
+    assert response.headers.get('Content-Length') == '3'
+
+
+def test_handler_returns_expected_response_with_one_middleware():
+    app = make_app([HeaderMiddleware('X-First', 'first')])
+
+    response = PyMVCHTTPHandler(app).handleRequest(make_request())
+
+    assert response.code == 200
+    assert response_body(response) == b'GET'
+    assert response.headers.get('X-First') == 'first'
+
+
+def test_handler_returns_expected_response_with_multiple_middlewares():
+    app = make_app(
+        [
+            HeaderMiddleware('X-First', 'first'),
+            HeaderMiddleware('X-Second', 'second'),
+        ]
+    )
+
+    response = PyMVCHTTPHandler(app).handleRequest(make_request())
+
+    assert response.code == 200
+    assert response_body(response) == b'GET'
+    assert response.headers.get('X-First') == 'first'
+    assert response.headers.get('X-Second') == 'second'
+
+
+@pytest.mark.parametrize(
+    ('method', 'handler_type'),
+    [
+        (http.HTTPMethod.GET, GETRequestHandler),
+        (http.HTTPMethod.HEAD, HEADRequestHandler),
+        (http.HTTPMethod.POST, POSTRequestHandler),
+        (http.HTTPMethod.PUT, PUTRequestHandler),
+        (http.HTTPMethod.DELETE, DELETERequestHandler),
+    ],
+)
+def test_internal_handler_returns_response_for_each_http_method(
+    method, handler_type
+):
+    app = make_app()
+
+    response = handler_type(app)(make_request(method.value))
+
+    assert response.code == 200
+    assert response_body(response) == method.value.encode()
+
+
+def test_handler_converts_unsupported_http_method_to_method_not_allowed():
+    handler = PyMVCHTTPHandler(make_app())
+
+    with pytest.raises(MethodNotAllowedException) as exc_info:
+        handler.handleRequest(make_request('PATCH'))
+
+    assert exc_info.value.code == 405
+
+
+def test_handler_converts_request_processing_exception_to_internal_error():
+    handler = PyMVCHTTPHandler(make_app(method_name='fail'))
+
+    with pytest.raises(InternalServerErrorException) as exc_info:
+        handler.handleRequest(make_request())
+
+    assert exc_info.value.code == 500
+    assert isinstance(exc_info.value.__cause__, MethodInvokeException)
+
+
+def test_handler_converts_middleware_exception_to_internal_error_and_stops_chain():
+    events: list[str] = []
+    RequestHandlerController.invocation_count = 0
+    app = make_app(
+        [
+            RecordingMiddleware('first', events),
+            RaisingMiddleware('middle', events),
+            RecordingMiddleware('last', events),
+        ]
+    )
+
+    with pytest.raises(InternalServerErrorException) as exc_info:
+        PyMVCHTTPHandler(app).handleRequest(make_request())
+
+    assert exc_info.value.code == 500
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    assert events == ['first before', 'middle before']
+    assert RequestHandlerController.invocation_count == 0
