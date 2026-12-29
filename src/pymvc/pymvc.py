@@ -320,7 +320,6 @@ class View(ActionResult):
     def __init__(self, renderer: callable, data: [dict[str, any]]):
         self.__renderer = renderer
         self.__data = data
-        self.__content_length = -1
 
     def __render(self) -> str:
         return self.__renderer(**self.__data)
@@ -717,7 +716,11 @@ def controller(base_path: str = ''):
 
                     if path in mapping:
                         raise DuplicatedPathMappingException(
-                            http_method, path, cls, method_name, mapping[path][1]
+                            http_method,
+                            path,
+                            cls,
+                            method_name,
+                            mapping[path][1],
                         )
 
                     mapping[path] = (cls, method_name)
@@ -732,7 +735,7 @@ def controller(base_path: str = ''):
 class PyMVCApplication:
     class InitializeException(PyMVCApplicationException):
         def __init__(self):
-            super().__init__('initialize PyMVCApplication failed')
+            super().__init__('initializing PyMVCApplication failed')
 
     def __init__(self, module: Module, *, fw_loglevel: int = logging.INFO):
         try:
@@ -761,7 +764,7 @@ class PyMVCApplication:
             for controller_cls in module.controllers():
                 if not hasattr(controller_cls, '_get_routes'):
                     raise Module.InvalidControllerStatusException(
-                        f"Controller class doesn't decorated @controller. class={controller_cls.__name__}"
+                        f"Controller class does not be decorated '@controller'. class={controller_cls.__name__}"
                     )
                 routes = controller_cls._get_routes()
                 for http_method, route in routes.items():

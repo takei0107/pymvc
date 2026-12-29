@@ -3,14 +3,21 @@ import http
 import pytest
 
 from pymvc import (
+    ControllerActionParams,
     DuplicatedPathMappingException,
+    Headers,
     NotControllableHTTPMethodExcption,
+    PyMVCHTTPRequest,
     controller,
     delete,
     get,
     post,
     put,
 )
+
+
+class SpecializedRequest(PyMVCHTTPRequest):
+    pass
 
 
 @pytest.mark.parametrize(
@@ -96,3 +103,29 @@ def test_controller_rejects_duplicate_path_for_same_http_method():
 
     with pytest.raises(DuplicatedPathMappingException):
         DuplicatePathController._get_routes()
+
+
+def test_controller_action_params_returns_request_for_base_and_subclass_types():
+    request = SpecializedRequest('http://example.test/items', method='GET')
+    action_params = ControllerActionParams(request, Headers())
+
+    assert action_params.getSupportedArgsObject(PyMVCHTTPRequest) is request
+    assert action_params.getSupportedArgsObject(SpecializedRequest) is request
+
+
+def test_controller_action_params_returns_headers_for_headers_type():
+    request = PyMVCHTTPRequest('http://example.test/items', method='GET')
+    headers = Headers()
+    action_params = ControllerActionParams(request, headers)
+
+    assert action_params.getSupportedArgsObject(Headers) is headers
+
+
+@pytest.mark.parametrize('unsupported_type', [str, int])
+def test_controller_action_params_returns_none_for_unsupported_type(
+    unsupported_type,
+):
+    request = PyMVCHTTPRequest('http://example.test/items', method='GET')
+    action_params = ControllerActionParams(request, Headers())
+
+    assert action_params.getSupportedArgsObject(unsupported_type) is None
