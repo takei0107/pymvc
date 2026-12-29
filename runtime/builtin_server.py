@@ -7,7 +7,6 @@ from pymvc import (
     BadRequestException,
     HTTPException,
     PyMVCApplication,
-    PyMVCApplicationException,
     PyMVCHTTPDataType,
     PyMVCHTTPHandler,
     PyMVCHTTPRequest,
@@ -119,8 +118,8 @@ class BuiltInServer:
 
     def __start_server(self, handler_cls):
         server_address = (self.__server_name, self.__server_port)
-        server = HTTPServer(server_address, handler_cls)
-        server.serve_forever()
+        with HTTPServer(server_address, handler_cls) as server:
+            server.serve_forever()
 
 
 if __name__ == '__main__':
