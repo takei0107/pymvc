@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 from .action import Action, ActionParams, ActionResult, Redirect
-from .cookie import Cookie, CookieBuilder
+from .cookie import Cookie, CookieBuilder, CookieHolder
 from .dispatcher import Dispatcher, DispatcherHolder
 from .logging import LoggerBuilder
 from .module import Module, ModuleTree
@@ -457,15 +457,23 @@ class PyMVCHTTPResponse:
 
 
 class ControllerActionParams(ActionParams):
-    def __init__(self, req: PyMVCHTTPRequest, headers: Headers):
+    def __init__(
+        self,
+        req: PyMVCHTTPRequest,
+        headers: Headers,
+        cookie_holder: CookieHolder,
+    ):
         self.__req = req
         self.__headers = headers
+        self.__cookie_holder = cookie_holder
 
     def getSupportedArgsObject(self, arg_type: type) -> typing.Any:
         if self.__is_pymvc_http_request_subclass(arg_type):
             return self.__req
         elif self.__is_headers_type(arg_type):
             return self.__headers
+        elif self.__is_cookie_holder_type(arg_type):
+            return self.__cookie_holder
         else:
             return None
 
@@ -474,6 +482,9 @@ class ControllerActionParams(ActionParams):
 
     def __is_headers_type(self, arg_type: type) -> bool:
         return arg_type is Headers
+
+    def __is_cookie_holder_type(self, arg_type: type) -> bool:
+        return arg_type is CookieHolder
 
 
 class ViewException(Exception):
@@ -677,9 +688,16 @@ class GETRequestHandler(InternalHTTPRequestHandler):
 
     def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         headers: Headers = Headers()
+        cookie_holder: CookieHolder = CookieHolder()
 
-        action = self.getAction(req, ControllerActionParams(req, headers))
+        action = self.getAction(
+            req, ControllerActionParams(req, headers, cookie_holder)
+        )
         result = action.dispatch(self._app.dispatcherHolder)
+
+        adapter = HeadersCookieAdapter(headers)
+        for cookie in cookie_holder:
+            adapter.addSetCookieHeader(cookie)
 
         if isinstance(result, Redirect):
             return self.redirect(result, headers)
@@ -700,9 +718,16 @@ class POSTRequestHandler(InternalHTTPRequestHandler):
 
     def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         headers: Headers = Headers()
+        cookie_holder: CookieHolder = CookieHolder()
 
-        action = self.getAction(req, ControllerActionParams(req, headers))
+        action = self.getAction(
+            req, ControllerActionParams(req, headers, cookie_holder)
+        )
         result = action.dispatch(self._app.dispatcherHolder)
+
+        adapter = HeadersCookieAdapter(headers)
+        for cookie in cookie_holder:
+            adapter.addSetCookieHeader(cookie)
 
         if isinstance(result, Redirect):
             return self.redirect(result, headers)
@@ -723,9 +748,16 @@ class HEADRequestHandler(InternalHTTPRequestHandler):
 
     def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         headers: Headers = Headers()
+        cookie_holder: CookieHolder = CookieHolder()
 
-        action = self.getAction(req, ControllerActionParams(req, headers))
+        action = self.getAction(
+            req, ControllerActionParams(req, headers, cookie_holder)
+        )
         result = action.dispatch(self._app.dispatcherHolder)
+
+        adapter = HeadersCookieAdapter(headers)
+        for cookie in cookie_holder:
+            adapter.addSetCookieHeader(cookie)
 
         if isinstance(result, Redirect):
             return self.redirect(result, headers)
@@ -746,9 +778,16 @@ class PUTRequestHandler(InternalHTTPRequestHandler):
 
     def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         headers: Headers = Headers()
+        cookie_holder: CookieHolder = CookieHolder()
 
-        action = self.getAction(req, ControllerActionParams(req, headers))
+        action = self.getAction(
+            req, ControllerActionParams(req, headers, cookie_holder)
+        )
         result = action.dispatch(self._app.dispatcherHolder)
+
+        adapter = HeadersCookieAdapter(headers)
+        for cookie in cookie_holder:
+            adapter.addSetCookieHeader(cookie)
 
         if isinstance(result, Redirect):
             return self.redirect(result, headers)
@@ -769,9 +808,16 @@ class DELETERequestHandler(InternalHTTPRequestHandler):
 
     def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         headers: Headers = Headers()
+        cookie_holder: CookieHolder = CookieHolder()
 
-        action = self.getAction(req, ControllerActionParams(req, headers))
+        action = self.getAction(
+            req, ControllerActionParams(req, headers, cookie_holder)
+        )
         result = action.dispatch(self._app.dispatcherHolder)
+
+        adapter = HeadersCookieAdapter(headers)
+        for cookie in cookie_holder:
+            adapter.addSetCookieHeader(cookie)
 
         if isinstance(result, Redirect):
             return self.redirect(result, headers)

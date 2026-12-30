@@ -161,3 +161,14 @@ class CookieBuilder:
             samesite=self.__samesite,
             partitioned=self.__partitioned,
         )
+
+
+class CookieHolder:
+    def __init__(self):
+        self.__holder: list[Cookie] = []
+
+    def append(self, cookie: Cookie):
+        self.__holder.append(cookie)
+
+    def __iter__(self):
+        return iter(self.__holder)

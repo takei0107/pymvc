@@ -4,6 +4,7 @@ import pytest
 
 from pymvc import (
     ControllerActionParams,
+    CookieHolder,
     DuplicatedPathMappingException,
     Headers,
     NotControllableHTTPMethodExcption,
@@ -109,7 +110,8 @@ def test_controller_action_params_returns_request_for_base_and_subclass_types():
     request = SpecializedRequest(
         'http://example.test/items', method=http.HTTPMethod.GET
     )
-    action_params = ControllerActionParams(request, Headers())
+    cookie_holder = CookieHolder()
+    action_params = ControllerActionParams(request, Headers(), cookie_holder)
 
     assert action_params.getSupportedArgsObject(PyMVCHTTPRequest) is request
     assert action_params.getSupportedArgsObject(SpecializedRequest) is request
@@ -120,9 +122,11 @@ def test_controller_action_params_returns_headers_for_headers_type():
         'http://example.test/items', method=http.HTTPMethod.GET
     )
     headers = Headers()
-    action_params = ControllerActionParams(request, headers)
+    cookie_holder = CookieHolder()
+    action_params = ControllerActionParams(request, headers, cookie_holder)
 
     assert action_params.getSupportedArgsObject(Headers) is headers
+    assert action_params.getSupportedArgsObject(CookieHolder) is cookie_holder
 
 
 @pytest.mark.parametrize('unsupported_type', [str, int])
@@ -132,6 +136,8 @@ def test_controller_action_params_returns_none_for_unsupported_type(
     request = PyMVCHTTPRequest(
         'http://example.test/items', method=http.HTTPMethod.GET
     )
-    action_params = ControllerActionParams(request, Headers())
+    action_params = ControllerActionParams(
+        request, Headers(), CookieHolder()
+    )
 
     assert action_params.getSupportedArgsObject(unsupported_type) is None

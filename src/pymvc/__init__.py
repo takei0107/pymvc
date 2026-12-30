@@ -6,7 +6,13 @@ from .action import (
     Redirect,
     args_attributes,
 )
-from .cookie import Cookie, CookieBuilder, CookieException, SameSite
+from .cookie import (
+    Cookie,
+    CookieBuilder,
+    CookieException,
+    CookieHolder,
+    SameSite,
+)
 from .dispatcher import (
     Dispatcher,
     DispatcherException,
@@ -87,6 +93,7 @@ __all__ = [
     'Cookie',
     'CookieBuilder',
     'CookieException',
+    'CookieHolder',
     'CssFile',
     'DELETERequestHandler',
     'Dispatcher',

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 import pymvc.cookie as cookie_module
-from pymvc.cookie import Cookie, CookieBuilder, SameSite
+from pymvc.cookie import Cookie, CookieBuilder, CookieHolder, SameSite
 
 
 def test_cookie_builder_builds_cookie_with_configured_attributes():
@@ -56,6 +56,17 @@ def test_cookie_output_returns_expected_set_cookie_header():
     cookie = CookieBuilder('session', 'abc123').path('/').build()
 
     assert cookie.output() == 'Set-Cookie: session=abc123; HttpOnly; Path=/; Secure'
+
+
+def test_cookie_holder_iterates_over_appended_cookies():
+    holder = CookieHolder()
+    first = Cookie('first', 'one')
+    second = Cookie('second', 'two')
+
+    holder.append(first)
+    holder.append(second)
+
+    assert list(holder) == [first, second]
 
 
 def test_get_attrs_returns_non_empty_strings_and_true_flags_as_none():
