@@ -133,8 +133,8 @@ def test_form_urlencoded_body_rejects_unsupported_data_type():
 
     with pytest.raises(
         PyMVCHTTPRequest.ParseRequestBodyException,
-        match='unexpected RequestDataType',
-    ):
+        match='type error has occured',
+    ) as exc_info:
         PyMVCHTTPRequest(
             'http://example.test/form',
             data_type=object(),
@@ -143,6 +143,9 @@ def test_form_urlencoded_body_rejects_unsupported_data_type():
             method=http.HTTPMethod.POST,
             content_length=len(body),
         )
+
+    assert isinstance(exc_info.value.__cause__, TypeError)
+    assert str(exc_info.value.__cause__) == 'unexpected RequestDataType'
 
 
 def test_form_urlencoded_body_rejects_invalid_utf8():

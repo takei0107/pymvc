@@ -68,7 +68,7 @@ class HTTPException(Exception):
         self.__code = code
         self.__phrase = phrase
         self.__detail = detail
-        super().__init__(f'HTTPException: {code=}, {phrase=}, {detail=}')
+        super().__init__(f'HTTPException occures. {code=} {phrase=} {detail=}')
 
     @property
     def code(self) -> int:
@@ -257,8 +257,12 @@ class PyMVCHTTPRequest(HTTPRequest):
                     self.__forms = parse_qs(bytearray.decode('utf-8'))
                 case _:
                     raise TypeError('unexpected RequestDataType')
+        except TypeError as e:
+            raise PyMVCHTTPRequest.ParseRequestBodyException('type error has occured') from e
         except Exception as e:
-            raise PyMVCHTTPRequest.ParseRequestBodyException(str(e)) from e
+            raise PyMVCHTTPRequest.ParseRequestBodyException(
+                'unexpected error occured'
+            ) from e
 
     def __parse_multipart_form_data(self):
         raise NotImplementedError('must override in subclass')
@@ -640,13 +644,15 @@ class PyMVCHTTPHandler:
             UnhandledHTTPMethodException,
             UnsupportedHTTPMethodException,
         ) as e:
-            raise MethodNotAllowedException(str(e)) from e
+            raise MethodNotAllowedException('invalid HTTP-Method') from e
         except RouteNotExistException as e:
-            raise NotFoundException(str(e)) from e
+            raise NotFoundException('route is not exist') from e
         except HTTPException:
             raise
         except Exception as e:
-            raise InternalServerErrorException(str(e)) from e
+            raise InternalServerErrorException(
+                'unexpected error occured'
+            ) from e
 
     def __resolve_internal_handler(
         self, req: PyMVCHTTPRequest
@@ -866,7 +872,9 @@ class PyMVCApplication:
             app.prepare()
             return app
         except Exception as e:
-            raise PyMVCApplicationException(str(e)) from e
+            raise PyMVCApplicationException(
+                'PyMVCApplication.run() failed'
+            ) from e
 
     @property
     def logger(self) -> logging.Logger:
