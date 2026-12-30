@@ -258,7 +258,9 @@ class PyMVCHTTPRequest(HTTPRequest):
                 case _:
                     raise TypeError('unexpected RequestDataType')
         except TypeError as e:
-            raise PyMVCHTTPRequest.ParseRequestBodyException('type error has occured') from e
+            raise PyMVCHTTPRequest.ParseRequestBodyException(
+                'type error has occured'
+            ) from e
         except Exception as e:
             raise PyMVCHTTPRequest.ParseRequestBodyException(
                 'unexpected error occured'
@@ -813,7 +815,7 @@ class PyMVCApplication:
             for controller_cls in module.controllers():
                 if not hasattr(controller_cls, '_get_routes'):
                     raise Module.InvalidControllerStatusException(
-                        f"Controller class does not be decorated '@controller'. class={controller_cls.__name__}"
+                        f"controller class does not be decorated '@controller'. class={controller_cls.__name__}"
                     )
                 routes = controller_cls._get_routes()
                 for http_method, route in routes.items():
