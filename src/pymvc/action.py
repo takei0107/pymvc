@@ -71,7 +71,7 @@ class Action:
         except Action.ArgsAttributesException as e:
             raise Action.UnsupportedActionArgsTypeException(
                 clazz.__name__, method_name, e.argName, e.argType
-            )
+            ) from e
 
     def __resolve_method_kwargs(
         self, clazz: type, method_name: str

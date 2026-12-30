@@ -384,19 +384,25 @@ class Headers:
         ]
 
 
-class CookieHeadersAdapter:
-    def __init__(self, cookie: Cookie):
-        self.__cookie = cookie
+class HeadersCookieAdapter:
+    def __init__(self, headers: Headers):
+        self.__headers = headers
 
-    def addSetCookieHeader(self, to: Headers):
+    def addSetCookieHeader(self, cookie: Cookie):
+        params = self.__createCookieHeaderParams(cookie)
+        name = cookie.name
+        value = cookie.value
+
+        self.__headers.add('Set-Cookie', f'{name}={value}', params)
+
+    def __createCookieHeaderParams(self, cookie: Cookie) -> Headers.Params:
         params = Headers.Params()
-        self.__addCookieAttrs(params)
+        self.__addCookieAttrs(cookie, params)
+        return params
 
-        to.add('Set-Cookie', f'{self.__cookie.name}={self.__cookie.value}', params)
-
-    def __addCookieAttrs(self, params: Headers.Params):
-        for key, value in self.__cookie.getAttrs().items():
-            params.add(key, value)
+    def __addCookieAttrs(self, cookie: Cookie, to: Headers.Params):
+        for key, value in cookie.getAttrs().items():
+            to.add(key, value)
 
 
 class PyMVCHTTPResponse:

@@ -2,7 +2,7 @@ from collections import Counter
 
 from pymvc import Headers
 from pymvc.cookie import Cookie
-from pymvc.pymvc import CookieHeadersAdapter
+from pymvc.pymvc import HeadersCookieAdapter
 
 
 def make_params(values):
@@ -146,7 +146,7 @@ def test_cookie_headers_adapter_adds_set_cookie_without_attributes():
     cookie = Cookie('session', 'abc123', secure=False, httponly=False)
     headers = Headers()
 
-    CookieHeadersAdapter(cookie).addSetCookieHeader(headers)
+    HeadersCookieAdapter(headers).addSetCookieHeader(cookie)
 
     assert headers.items() == [
         ('Set-Cookie', ('session=abc123', Headers.Params()))
@@ -165,7 +165,7 @@ def test_cookie_headers_adapter_adds_set_cookie_with_string_attributes():
     )
     headers = Headers()
 
-    CookieHeadersAdapter(cookie).addSetCookieHeader(headers)
+    HeadersCookieAdapter(headers).addSetCookieHeader(cookie)
 
     entries = headers.items()
     assert len(entries) == 1
@@ -181,7 +181,7 @@ def test_cookie_headers_adapter_adds_true_flags_as_none_params():
     cookie = Cookie('session', 'abc123', path='/')
     headers = Headers()
 
-    CookieHeadersAdapter(cookie).addSetCookieHeader(headers)
+    HeadersCookieAdapter(headers).addSetCookieHeader(cookie)
 
     entries = headers.items()
     assert len(entries) == 1
