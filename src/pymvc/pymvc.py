@@ -288,13 +288,44 @@ class PyMVCHTTPRequest(HTTPRequest):
 
 
 class Headers:
+    class Params:
+        def __init__(self):
+            self.__params: dict[str, str | None] = {}
+
+        def add(self, key: str, value: str | None):
+            self.__params[key] = value
+
+        def keys(self) -> list[str]:
+            return self.__params.keys()
+
+        def values(self) -> list[str | None]:
+            return self.__params.values()
+
+        def items(self) -> list[tuple[str, str | None]]:
+            return self.__params.items()
+
+        def toDict(self) -> dict[str, str | None]:
+            return self.__params
+
+        def __eq__(self, other: object) -> bool:
+            if not isinstance(other, Headers.Params):
+                return False
+
+            if other is self:
+                return True
+
+            return self.__params == other.__params
+
     class Entry:
         def __init__(
-            self, key: str, value: str, params: dict[str, str] | None = None
+            self,
+            key: str,
+            value: str,
+            params: typing.Optional['Headers.Params'] = None,
         ):
             self.__key = key
             self.__value = value
-            self.__params = params or {}
+            self.__params = params or Headers.Params()
 
         def __eq__(self, other: object) -> bool:
             if not isinstance(other, Headers.Entry):
@@ -323,23 +354,30 @@ class Headers:
             return self.__value
 
         @property
-        def params(self) -> dict[str, str]:
+        def params(self) -> typing.Optional['Headers.Params']:
             return self.__params
 
     def __init__(self):
         self.__headers: set[Headers.Entry] = set()
 
-    def add(self, key: str, value: str, params: dict[str, str] | None = None):
+    def add(
+        self,
+        key: str,
+        value: str,
+        params: typing.Optional['Headers.Params'] = None,
+    ):
         entry = Headers.Entry(key, value, params)
         self.__headers.add(entry)
 
     def keys(self) -> list[str]:
         return [entry.key for entry in self.__headers]
 
-    def values(self) -> list[tuple[str, dict[str, str]]]:
+    def values(self) -> list[tuple[str, typing.Optional['Headers.Params']]]:
         return [(entry.value, entry.params) for entry in self.__headers]
 
-    def items(self) -> list[tuple[str, tuple[str, dict[str, str]]]]:
+    def items(
+        self,
+    ) -> list[tuple[str, tuple[str, typing.Optional['Headers.Params']]]]:
         return [
             (entry.key, (entry.value, entry.params)) for entry in self.__headers
         ]
@@ -361,7 +399,7 @@ class PyMVCHTTPResponse:
         if headers is not None:
             for key, value_and_params in headers.items():
                 value, params = value_and_params
-                self.__headers.add_header(key, value, **params)
+                self.__headers.add_header(key, value, **params.toDict())
 
     def add_header(self, name, value, **params):
         self.__headers.add_header(name, value, **params)

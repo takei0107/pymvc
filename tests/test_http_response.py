@@ -3,6 +3,13 @@ import io
 from pymvc import Headers, PyMVCHTTPResponse
 
 
+def make_params(values):
+    params = Headers.Params()
+    for key, value in values.items():
+        params.add(key, value)
+    return params
+
+
 def test_response_properties_return_code_phrase_and_headers():
     response = PyMVCHTTPResponse(201, 'Created')
 
@@ -25,11 +32,11 @@ def test_response_accepts_empty_headers():
 
 def test_response_message_contains_multiple_headers_and_parameters():
     headers = Headers()
-    headers.add('Content-Type', 'text/plain', {})
+    headers.add('Content-Type', 'text/plain')
     headers.add(
         'Content-Disposition',
         'attachment',
-        {'filename': 'report.txt'},
+        make_params({'filename': 'report.txt'}),
     )
     response = PyMVCHTTPResponse(200, 'OK', headers)
 
@@ -38,6 +45,21 @@ def test_response_message_contains_multiple_headers_and_parameters():
         'attachment; filename="report.txt"'
     )
     assert len(response.headers.items()) == 2
+
+
+def test_response_accepts_headers_params_when_building_message_headers():
+    headers = Headers()
+    headers.add(
+        'Set-Cookie',
+        'session=abc',
+        make_params({'path': '/', 'httponly': None}),
+    )
+
+    response = PyMVCHTTPResponse(302, 'Found', headers)
+
+    assert response.headers.get('Set-Cookie') == (
+        'session=abc; path="/"; httponly'
+    )
 
 
 def test_copy_data_copies_entire_response_body_to_destination():
