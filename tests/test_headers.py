@@ -1,6 +1,8 @@
 from collections import Counter
 
 from pymvc import Headers
+from pymvc.cookie import Cookie
+from pymvc.pymvc import CookieHeadersAdapter
 
 
 def make_params(values):
@@ -137,5 +139,56 @@ def test_headers_keep_multiple_values_for_the_same_key():
     )
     assert Counter(value for value, _ in headers.values()) == Counter(
         ['session=abc', 'theme=dark']
+    )
+
+
+def test_cookie_headers_adapter_adds_set_cookie_without_attributes():
+    cookie = Cookie('session', 'abc123', secure=False, httponly=False)
+    headers = Headers()
+
+    CookieHeadersAdapter(cookie).addSetCookieHeader(headers)
+
+    assert headers.items() == [
+        ('Set-Cookie', ('session=abc123', Headers.Params()))
+    ]
+
+
+def test_cookie_headers_adapter_adds_set_cookie_with_string_attributes():
+    cookie = Cookie(
+        'session',
+        'abc123',
+        path='/',
+        domain='example.test',
+        max_age='3600',
+        secure=False,
+        httponly=False,
+    )
+    headers = Headers()
+
+    CookieHeadersAdapter(cookie).addSetCookieHeader(headers)
+
+    entries = headers.items()
+    assert len(entries) == 1
+    key, (value, params) = entries[0]
+    assert key == 'Set-Cookie'
+    assert value == 'session=abc123'
+    assert params == make_params(
+        {'path': '/', 'domain': 'example.test', 'max-age': '3600'}
+    )
+
+
+def test_cookie_headers_adapter_adds_true_flags_as_none_params():
+    cookie = Cookie('session', 'abc123', path='/')
+    headers = Headers()
+
+    CookieHeadersAdapter(cookie).addSetCookieHeader(headers)
+
+    entries = headers.items()
+    assert len(entries) == 1
+    key, (value, params) = entries[0]
+    assert key == 'Set-Cookie'
+    assert value == 'session=abc123'
+    assert params == make_params(
+        {'path': '/', 'secure': None, 'httponly': None}
     )
 

@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 from .action import Action, ActionParams, ActionResult, Redirect
+from .cookie import Cookie, CookieBuilder
 from .dispatcher import Dispatcher, DispatcherHolder
 from .logging import LoggerBuilder
 from .module import Module, ModuleTree
@@ -381,6 +382,21 @@ class Headers:
         return [
             (entry.key, (entry.value, entry.params)) for entry in self.__headers
         ]
+
+
+class CookieHeadersAdapter:
+    def __init__(self, cookie: Cookie):
+        self.__cookie = cookie
+
+    def addSetCookieHeader(self, to: Headers):
+        params = Headers.Params()
+        self.__addCookieAttrs(params)
+
+        to.add('Set-Cookie', f'{self.__cookie.name}={self.__cookie.value}', params)
+
+    def __addCookieAttrs(self, params: Headers.Params):
+        for key, value in self.__cookie.getAttrs().items():
+            params.add(key, value)
 
 
 class PyMVCHTTPResponse:

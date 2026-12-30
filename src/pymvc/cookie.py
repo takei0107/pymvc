@@ -33,6 +33,7 @@ class Cookie(cookies.SimpleCookie):
         partitioned: bool = False,
     ):
         self.__name = name
+        self.__value = value
 
         try:
             super().__setitem__(name, value)
@@ -80,6 +81,14 @@ class Cookie(cookies.SimpleCookie):
 
         except Exception as e:
             raise CookieException('handling Cookie is failed') from e
+
+    @property
+    def name(self) -> str:
+        return self.__name
+
+    @property
+    def value(self) -> str:
+        return self.__value
 
 
 class CookieBuilder:
