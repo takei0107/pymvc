@@ -344,6 +344,16 @@ class ControllerActionParams(ActionParams):
         return arg_type is Headers
 
 
+class ViewException(Exception):
+    def __init__(self, detail: str):
+        super().__init__(detail)
+
+
+class RenderException(ViewException):
+    def __init__(self, class_name: str):
+        super().__init__(f'render exception occures. class={class_name}')
+
+
 class View(ActionResult):
     def __init__(self, renderer: callable, data: [dict[str, any]]):
         self.__renderer = renderer
@@ -357,8 +367,11 @@ class View(ActionResult):
         return text.encode(encoding)
 
     def toReader(self) -> (io.RawIOBase, int):
-        _bytes = self.__renderToBytes('utf-8')
-        return io.BytesIO(_bytes), len(_bytes)
+        try:
+            _bytes = self.__renderToBytes('utf-8')
+            return io.BytesIO(_bytes), len(_bytes)
+        except Exception as e:
+            raise RenderException(self.__class__.__name__) from e
 
     @property
     def contentType(self) -> str:
