@@ -8,7 +8,7 @@ from email.message import Message
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
-from .action import Action, ActionParams, ActionResult
+from .action import Action, ActionParams, ActionResult, Redirect
 from .dispatcher import Dispatcher, DispatcherHolder
 from .logging import LoggerBuilder
 from .module import Module, ModuleTree
@@ -31,6 +31,8 @@ class Utils:
 
 class HTTPStatusKey(enum.IntEnum):
     KEY_200_OK = 200
+    KEY_301_MOVED_PERMANENTLY = 301
+    KEY_302_FOUND = 302
     KEY_400_BAD_REQUEST = 400
     KEY_404_NOT_FOUND = 404
     KEY_405_METHOD_NOT_ALLOWED = 405
@@ -38,8 +40,15 @@ class HTTPStatusKey(enum.IntEnum):
 
 
 class HTTPStatus:
-    __dic: typing.ClassVar[dict[HTTPStatusKey, tuple[enum.IntEnum, str]]] = {
+    __mapping: typing.ClassVar[
+        dict[HTTPStatusKey, tuple[enum.IntEnum, str]]
+    ] = {
         HTTPStatusKey.KEY_200_OK: (http.HTTPStatus.OK, 'OK'),
+        HTTPStatusKey.KEY_301_MOVED_PERMANENTLY: (
+            http.HTTPStatus.MOVED_PERMANENTLY,
+            'Moved Permanently',
+        ),
+        HTTPStatusKey.KEY_302_FOUND: (http.HTTPStatus.FOUND, 'Found'),
         HTTPStatusKey.KEY_400_BAD_REQUEST: (
             http.HTTPStatus.BAD_REQUEST,
             'Bad Request',
@@ -60,7 +69,7 @@ class HTTPStatus:
 
     @classmethod
     def get(cls, key: HTTPStatusKey) -> tuple[enum.IntEnum, str]:
-        return cls.__dic[key]
+        return cls.__mapping[key]
 
 
 class HTTPException(Exception):
@@ -282,7 +291,8 @@ class Headers:
     def __init__(self):
         self.__headers: dict[str, tuple[str, dict[str, str]]] = {}
 
-    def add(self, name: str, value: str, params: dict[str, str]):
+    def add(self, name: str, value: str, params: dict[str, str] | None = None):
+        params = params or {}
         self.__headers[name] = (value, params)
 
     def toDict(self) -> dict[str, tuple[str, dict[str, str]]]:
@@ -328,6 +338,16 @@ class PyMVCHTTPResponse:
     def generateChunks(self, chunk_size: int = 8192):
         while chunk := self.__data_reader.read(chunk_size):
             yield chunk
+
+    @classmethod
+    def redirect_codes(cls) -> list[int]:
+        return [
+            HTTPStatus.get(HTTPStatusKey.KEY_301_MOVED_PERMANENTLY)[0],
+            HTTPStatus.get(HTTPStatusKey.KEY_302_FOUND)[0],
+        ]
+
+    def isRedirect(self) -> bool:
+        return self.__code in PyMVCHTTPResponse.redirect_codes()
 
 
 class ControllerActionParams(ActionParams):
@@ -530,8 +550,19 @@ class InternalHTTPRequestHandler:
 
         return Action(selected_route, action_params)
 
+    def redirect(self, result: Redirect, headers: Headers) -> PyMVCHTTPResponse:
+        headers.add(*result.toLocationHeader())
+        http_status = (
+            HTTPStatus.get(HTTPStatusKey.KEY_301_MOVED_PERMANENTLY)
+            if result.isPermanentry
+            else HTTPStatus.get(HTTPStatusKey.KEY_302_FOUND)
+        )
+        code, phrase = http_status
+        res = PyMVCHTTPResponse(code, phrase, headers)
+        return res
+
     def addContentLengthHeader(self, headers: Headers, lengh: int):
-        headers.add('Content-Length', str(lengh), {})
+        headers.add('Content-Length', str(lengh))
 
 
 class GETRequestHandler(InternalHTTPRequestHandler):
@@ -543,6 +574,9 @@ class GETRequestHandler(InternalHTTPRequestHandler):
 
         action = self.getAction(req, ControllerActionParams(req, headers))
         result = action.dispatch(self._app.dispatcherHolder)
+
+        if isinstance(result, Redirect):
+            return self.redirect(result, headers)
 
         reader, content_length = result.toReader()
         self.addContentLengthHeader(headers, content_length)
@@ -564,6 +598,9 @@ class POSTRequestHandler(InternalHTTPRequestHandler):
         action = self.getAction(req, ControllerActionParams(req, headers))
         result = action.dispatch(self._app.dispatcherHolder)
 
+        if isinstance(result, Redirect):
+            return self.redirect(result, headers)
+
         reader, content_length = result.toReader()
         self.addContentLengthHeader(headers, content_length)
 
@@ -583,6 +620,9 @@ class HEADRequestHandler(InternalHTTPRequestHandler):
 
         action = self.getAction(req, ControllerActionParams(req, headers))
         result = action.dispatch(self._app.dispatcherHolder)
+
+        if isinstance(result, Redirect):
+            return self.redirect(result, headers)
 
         reader, content_length = result.toReader()
         self.addContentLengthHeader(headers, content_length)
@@ -604,6 +644,9 @@ class PUTRequestHandler(InternalHTTPRequestHandler):
         action = self.getAction(req, ControllerActionParams(req, headers))
         result = action.dispatch(self._app.dispatcherHolder)
 
+        if isinstance(result, Redirect):
+            return self.redirect(result, headers)
+
         reader, content_length = result.toReader()
         self.addContentLengthHeader(headers, content_length)
 
@@ -623,6 +666,9 @@ class DELETERequestHandler(InternalHTTPRequestHandler):
 
         action = self.getAction(req, ControllerActionParams(req, headers))
         result = action.dispatch(self._app.dispatcherHolder)
+
+        if isinstance(result, Redirect):
+            return self.redirect(result, headers)
 
         reader, content_length = result.toReader()
         self.addContentLengthHeader(headers, content_length)

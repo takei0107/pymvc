@@ -67,9 +67,7 @@ class Action:
             self.__merge_url_params(kwargs)
 
             dispatcher = dispatcher_holder.getDispatcher(clazz)
-            return dispatcher.invokeMethod(
-                method_name, ActionResult, **kwargs
-            )
+            return dispatcher.invokeMethod(method_name, ActionResult, **kwargs)
         except Action.ArgsAttributesException as e:
             raise Action.UnsupportedActionArgsTypeException(
                 clazz.__name__, method_name, e.argName, e.argType
@@ -112,3 +110,24 @@ class ActionResult:
     @property
     def contentType(self) -> str:
         raise NotImplementedError('must override in subclass')
+
+
+class Redirect(ActionResult):
+    def __init__(self, location: str, is_permanently: bool = False):
+        self.__location = location
+        self.__is_permanentry = is_permanently
+
+    def permanently(self) -> 'Redirect':
+        self.__is_permanentry = True
+        return self
+
+    def toLocationHeader(self) -> tuple[str, str]:
+        return ('Location', self.__location)
+
+    @property
+    def location(self) -> str:
+        return self.__location
+
+    @property
+    def isPermanentry(self) -> bool:
+        return self.__is_permanentry
