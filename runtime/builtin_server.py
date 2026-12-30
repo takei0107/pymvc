@@ -134,6 +134,13 @@ if __name__ == '__main__':
 
             return Html(renderer, {'value': 'pymvc'})
 
+        @get('/{id:int}')
+        def index2(self, id: int) -> Html:
+            def renderer(id: int) -> str:
+                return f'<html><div><p>{id}</p></div></html>'
+
+            return Html(renderer, {'id': id})
+
         # @get('/dl')
         # def download(self) -> File:
         #     pass
