@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 from .action import Action, ActionParams, ActionResult, Redirect
-from .cookie import Cookie, CookieBuilder, CookieHolder
+from .cookie import Cookie, CookieHolder
 from .dispatcher import Dispatcher, DispatcherHolder
 from .logging import LoggerBuilder
 from .module import Module, ModuleTree
@@ -18,6 +18,7 @@ from .router import (
     Router,
     UnsupportedHTTPMethodException,
 )
+from .session import Session, SessionContext
 
 
 class Utils:
@@ -206,6 +207,7 @@ class PyMVCHTTPRequest(HTTPRequest):
         self,
         url: str,
         method: http.HTTPMethod,
+        sess_ctx: SessionContext,
         data_type: PyMVCHTTPDataType | None = None,
         data=None,
         headers: dict | None = None,
@@ -223,6 +225,7 @@ class PyMVCHTTPRequest(HTTPRequest):
             unverifiable,
             client_address,
         )
+        self.__sess_ctx = sess_ctx
         self.__data_type = data_type
         self.__content_length = content_length
         self.__forms: dict[str, list[str]] = None
@@ -286,6 +289,15 @@ class PyMVCHTTPRequest(HTTPRequest):
     @property
     def content_length(self) -> int:
         return self.__content_length
+
+    def getSession(self) -> Session:
+        return self.__sess_ctx.getSession(False)
+
+    def regenerateSession(self) -> Session:
+        return self.__sess_ctx.getSession(True)
+
+    def invalidateSession(self):
+        self.__sess_ctx.invalidateSession()
 
 
 class Headers:

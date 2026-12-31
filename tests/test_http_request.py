@@ -83,6 +83,7 @@ def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
     request = PyMVCHTTPRequest(
         'http://example.test/form?mode=edit#main',
         method=http.HTTPMethod.POST,
+        sess_ctx=None,
         client_address=('198.51.100.7', 8080),
         content_length=0,
     )
@@ -118,6 +119,7 @@ def test_form_urlencoded_body_is_parsed_for_supported_data_types(
         data=data_factory(body),
         headers={'Content-Type': 'application/x-www-form-urlencoded'},
         method=http.HTTPMethod.POST,
+        sess_ctx=None,
         content_length=len(body),
     )
 
@@ -141,6 +143,7 @@ def test_form_urlencoded_body_rejects_unsupported_data_type():
             data=body,
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
             method=http.HTTPMethod.POST,
+            sess_ctx=None,
             content_length=len(body),
         )
 
@@ -158,6 +161,7 @@ def test_form_urlencoded_body_rejects_invalid_utf8():
             data=body,
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
             method=http.HTTPMethod.POST,
+            sess_ctx=None,
             content_length=len(body),
         )
 

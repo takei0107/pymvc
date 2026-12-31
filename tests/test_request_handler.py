@@ -115,7 +115,9 @@ def make_app(middlewares=(), method_name: str = 'handle'):
 def make_request(
     method: http.HTTPMethod = http.HTTPMethod.GET,
 ) -> PyMVCHTTPRequest:
-    return PyMVCHTTPRequest('http://example.test/resource', method=method)
+    return PyMVCHTTPRequest(
+        'http://example.test/resource', method=method, sess_ctx=None
+    )
 
 
 def response_body(response) -> bytes:

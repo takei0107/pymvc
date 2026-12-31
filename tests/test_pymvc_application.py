@@ -87,7 +87,9 @@ def test_use_registers_multiple_middlewares_in_order():
     app.use(RecordingMiddleware('first'))
     app.use(RecordingMiddleware('second'))
     request = PyMVCHTTPRequest(
-        'http://example.test/resource', method=http.HTTPMethod.GET
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        sess_ctx=None,
     )
 
     def finish(_):
@@ -113,7 +115,9 @@ def test_run_prepares_application_and_handles_request():
     assert app.dispatcherHolder.hasRegistered(ApplicationController)
 
     request = PyMVCHTTPRequest(
-        'http://example.test/api/ready', method=http.HTTPMethod.GET
+        'http://example.test/api/ready',
+        method=http.HTTPMethod.GET,
+        sess_ctx=None,
     )
     response = app.createPyMVCHTTPHandler().handleRequest(request)
 

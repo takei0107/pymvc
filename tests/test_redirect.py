@@ -63,7 +63,9 @@ def test_redirect_response_has_expected_status_and_location_header(
     method, handler_type, action_name, expected_code, expected_phrase
 ):
     app = make_app(method, action_name)
-    request = PyMVCHTTPRequest('http://example.test/source', method=method)
+    request = PyMVCHTTPRequest(
+        'http://example.test/source', method=method, sess_ctx=None
+    )
 
     response = PyMVCHTTPHandler(app).handleRequest(request)
 

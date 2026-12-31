@@ -1,5 +1,6 @@
 import enum
 import sys
+from collections.abc import Iterator
 from http import cookies
 
 
@@ -170,5 +171,5 @@ class CookieHolder:
     def append(self, cookie: Cookie):
         self.__holder.append(cookie)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Cookie]:
         return iter(self.__holder)
