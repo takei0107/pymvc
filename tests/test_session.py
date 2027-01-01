@@ -29,7 +29,7 @@ def make_config(**overrides):
         'cookie_attr_max_age': '300',
         'cookie_attr_samesite': SameSite.LAX,
         'cookie_attr_secure': True,
-        'cookie_att_httponly': True,
+        'cookie_attr_httponly': True,
     }
     values.update(overrides)
     return SessionConfig(**values)
@@ -109,7 +109,7 @@ def test_session_invalidate_twice_raises_invalid_status_exception():
 
 
 def test_session_config_properties_return_configured_values():
-    config = make_config(cookie_attr_secure=False, cookie_att_httponly=False)
+    config = make_config(cookie_attr_secure=False, cookie_attr_httponly=False)
 
     assert config.sess_id_bytes == 12
     assert config.sess_timeout_sec == 300
@@ -277,13 +277,13 @@ def test_session_context_flush_failure_combines_with_body_exception():
 
     manager = FailingManager(make_config(), MemorySessionDriver())
 
-    with pytest.raises(ExceptionGroup) as exc_info, SessionContext(
-        manager, None
-    ) as context:
+    with (
+        pytest.raises(ExceptionGroup) as exc_info,
+        SessionContext(manager, None) as context,
+    ):
         context.getSession()
         raise ValueError('body failed')
 
     assert len(exc_info.value.exceptions) == 2
     assert isinstance(exc_info.value.exceptions[0], ValueError)
     assert isinstance(exc_info.value.exceptions[1], RuntimeError)
-

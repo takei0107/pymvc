@@ -4,12 +4,13 @@ import io
 import logging
 import shutil
 import typing
+from collections import UserDict
 from email.message import Message
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 from .action import Action, ActionParams, ActionResult, Redirect
-from .cookie import Cookie, CookieHolder
+from .cookie import Cookie, CookieHolder, SameSite
 from .dispatcher import Dispatcher, DispatcherHolder
 from .logging import LoggerBuilder
 from .module import Module, ModuleTree
@@ -18,7 +19,7 @@ from .router import (
     Router,
     UnsupportedHTTPMethodException,
 )
-from .session import Session, SessionContext
+from .session import Session, SessionConfig, SessionContext
 
 
 class Utils:
@@ -29,6 +30,17 @@ class Utils:
         buffer = bytearray(length)
         data.readinto(buffer)
         return buffer
+
+
+class MultipleValueDict(UserDict):
+    def __init__(self):
+        super().__init__()
+
+    def __setitem__(self, key, value):
+        if key in self.data:
+            self.data[key].append(value)
+        else:
+            self.data[key] = [value]
 
 
 class HTTPStatusKey(enum.IntEnum):
@@ -134,15 +146,17 @@ class HTTPRequest(Request):
         url: str,
         method: http.HTTPMethod,
         data=None,
-        headers: dict | None = None,
+        headers: dict[str, str] | None = None,
         origin_req_host: str | None = None,
         unverifiable: bool = False,
         client_address: tuple[str, int] | None = None,
     ):
+        merged_headers = self.__merge_duplicated_headers(headers)
+
         super().__init__(
             url,
             data,
-            headers if headers is not None else {},
+            merged_headers if merged_headers is not None else {},
             origin_req_host,
             unverifiable,
             method.name,
@@ -154,6 +168,22 @@ class HTTPRequest(Request):
         self.__client_port = (
             client_address[1] if client_address is not None else None
         )
+
+    def __merge_duplicated_headers(
+        self, headers: dict[str, str] | None = None
+    ) -> dict[str, str] | None:
+        if headers is None:
+            return None
+
+        merged_headers: dict[str, str] = {}
+        multiple_dict = MultipleValueDict()
+        for key, value in headers.items():
+            multiple_dict[key] = value
+
+        for key, values in multiple_dict.items():
+            merged_headers[key] = '; '.join(values)
+
+        return merged_headers
 
     def __parse_url(self):
         result = urlsplit(self.get_full_url())
@@ -850,6 +880,11 @@ class PyMVCHTTPHandler:
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         try:
+            # TODO セッションCookie取得
+            cookie_header_value = req.get_header('cookie')
+            if cookie_header_value is not None:
+                pass
+
             handler = self.__resolve_internal_handler(req)
             return self.__app.middlewareChain.sequence(req, handler)
         except (
@@ -993,25 +1028,65 @@ def controller(base_path: str = ''):
     return decorator
 
 
+DEFAULT_SESSION_ID_BYTES = 32
+DEFAULT_SESSION_TIMEOUT_SEC = 3600
+DEFAULT_SESSION_COOKIE_NAME = 'SESSIONID'
+DEFAULT_SESSION_COOKIE_ATTR_PATH = '/'
+DEFAULT_SESSION_COOKIE_ATTR_DOMAIN = ''
+DEFAULT_SESSION_COOKIE_ATTR_MAX_AGE = f'{DEFAULT_SESSION_TIMEOUT_SEC}'
+DEFAULT_SESSION_COOKIE_ATTR_SECURE = True
+DEFAULT_SESSION_COOKIE_ATTR_HTTPONLY = True
+DEFAULT_SESSION_COOKIE_ATTR_SAMESITE = SameSite.LAX
+
+
 class PyMVCApplication:
+    DEFAULT_SESSION_CONFIG: SessionConfig = SessionConfig(
+        sess_id_bytes=DEFAULT_SESSION_ID_BYTES,
+        sess_timeout_sec=DEFAULT_SESSION_TIMEOUT_SEC,
+        cookie_name=DEFAULT_SESSION_COOKIE_NAME,
+        cookie_attr_path=DEFAULT_SESSION_COOKIE_ATTR_PATH,
+        cookie_attr_domain=DEFAULT_SESSION_COOKIE_ATTR_DOMAIN,
+        cookie_attr_max_age=DEFAULT_SESSION_COOKIE_ATTR_MAX_AGE,
+        cookie_attr_samesite=DEFAULT_SESSION_COOKIE_ATTR_SAMESITE,
+        cookie_attr_secure=DEFAULT_SESSION_COOKIE_ATTR_SECURE,
+        cookie_attr_httponly=DEFAULT_SESSION_COOKIE_ATTR_HTTPONLY,
+    )
+
     class InitializeException(PyMVCApplicationException):
         def __init__(self):
             super().__init__('initializing PyMVCApplication failed')
 
-    def __init__(self, module: Module, *, fw_loglevel: int = logging.INFO):
+    def __init__(
+        self,
+        module: Module,
+        *,
+        session_cfgs: list[SessionConfig] | None = None,
+        fw_loglevel: int = logging.INFO,
+    ):
         try:
-            self.__init_application(module, fw_loglevel=fw_loglevel)
+            self.__init_application(
+                module, session_cfgs=session_cfgs, fw_loglevel=fw_loglevel
+            )
         except Exception as e:
             raise PyMVCApplication.InitializeException() from e
 
     def __init_application(
-        self, module: Module, *, fw_loglevel: int = logging.INFO
+        self,
+        module: Module,
+        *,
+        session_cfgs: list[SessionConfig] | None = None,
+        fw_loglevel: int = logging.INFO,
     ):
         self.__module_tree = self.__create_module_tree(module)
         self.__router = self.__create_router()
         self.__middleware_chain = Middleware.Chain()
         self.__logger = self.__create_logger(fw_loglevel)
         self.__dispatcher_holder = DispatcherHolder()
+        self.__session_cfgs = (
+            session_cfgs
+            if session_cfgs is not None
+            else [PyMVCApplication.DEFAULT_SESSION_CONFIG]
+        )
 
     def __create_module_tree(self, module: Module) -> ModuleTree:
         module_tree: ModuleTree = ModuleTree(module)
@@ -1077,10 +1152,16 @@ class PyMVCApplication:
 
     @classmethod
     def run(
-        cls, module: Module, *, fw_loglevel: int = logging.INFO
+        cls,
+        module: Module,
+        *,
+        session_cfgs: list[SessionConfig] | None = None,
+        fw_loglevel: int = logging.INFO,
     ) -> 'PyMVCApplication':
         try:
-            app = PyMVCApplication(module, fw_loglevel=fw_loglevel)
+            app = PyMVCApplication(
+                module, session_cfgs=session_cfgs, fw_loglevel=fw_loglevel
+            )
             app.prepare()
             return app
         except Exception as e:
@@ -1103,6 +1184,10 @@ class PyMVCApplication:
     @property
     def dispatcherHolder(self) -> DispatcherHolder:
         return self.__dispatcher_holder
+
+    @property
+    def sessionConfigs(self) -> list[SessionConfig]:
+        return self.__session_cfgs
 
 
 if __name__ == '__main__':

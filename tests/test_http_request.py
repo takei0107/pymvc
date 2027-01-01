@@ -10,6 +10,15 @@ from pymvc import (
 )
 
 
+class DuplicateHeaders(dict):
+    def __init__(self, entries):
+        super().__init__(entries)
+        self.__entries = entries
+
+    def items(self):
+        return self.__entries
+
+
 def test_http_request_properties_match_url_and_client_address():
     request = HTTPRequest(
         'https://example.test/catalog/books?tag=python&tag=web#results',
@@ -77,6 +86,24 @@ def test_http_request_get_header_returns_values_for_multiple_headers_or_none():
     assert request.get_header('Content-Type') == 'text/plain'
     assert request.get_header('X-Request-Id') == 'request-123'
     assert request.get_header('Authorization') is None
+
+
+def test_http_request_joins_duplicate_header_values_in_input_order():
+    request = HTTPRequest(
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        headers=DuplicateHeaders(
+            [
+                ('X-Trace', 'first'),
+                ('Accept', 'application/json'),
+                ('X-Trace', 'second'),
+                ('X-Trace', 'first'),
+            ]
+        ),
+    )
+
+    assert request.get_header('X-Trace') == 'first; second; first'
+    assert request.get_header('Accept') == 'application/json'
 
 
 def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():

@@ -118,7 +118,7 @@ class SessionConfig:
         cookie_attr_max_age: str,
         cookie_attr_samesite: SameSite,
         cookie_attr_secure: bool = True,
-        cookie_att_httponly: bool = True,
+        cookie_attr_httponly: bool = True,
     ):
         self.__sess_id_bytes = sess_id_bytes
         self.__sess_timeout_sec = sess_timeout_sec
@@ -127,7 +127,7 @@ class SessionConfig:
         self.__cookie_attr_domain = cookie_attr_domain
         self.__cookie_attr_max_age = cookie_attr_max_age
         self.__cookie_attr_secure = cookie_attr_secure
-        self.__cookie_attr_httponly = cookie_att_httponly
+        self.__cookie_attr_httponly = cookie_attr_httponly
         self.__cookie_attr_samesite = cookie_attr_samesite
 
     @property
