@@ -46,7 +46,12 @@ def test_html_and_json_to_reader_return_utf8_content_and_byte_length(
 
 
 def test_view_to_reader_renders_content():
-    view = View(lambda value: value, {'value': 'base view'})
+    class ConcreteView(View):
+        @property
+        def contentType(self) -> str:
+            return 'text/plain'
+
+    view = ConcreteView(lambda value: value, {'value': 'base view'})
 
     reader, length = view.toReader()
 
@@ -55,10 +60,8 @@ def test_view_to_reader_renders_content():
 
 
 def test_view_content_type_raises_not_implemented_error():
-    view = View(lambda: 'content', {})
-
-    with pytest.raises(NotImplementedError, match='must override in subclass'):
-        _ = view.contentType
+    with pytest.raises(TypeError, match='abstract class View'):
+        View(lambda: 'content', {})
 
 
 def test_to_reader_wraps_renderer_exception():
@@ -69,7 +72,7 @@ def test_to_reader_wraps_renderer_exception():
 
     with pytest.raises(
         RenderException,
-        match=r'render exception occures\. class=Html',
+        match=r'render exception occured\. class=Html',
     ) as exc_info:
         view.toReader()
 

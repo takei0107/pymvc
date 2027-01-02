@@ -185,5 +185,5 @@ def test_route_rejects_unsupported_url_parameter_type():
 def test_route_match_requires_compilation():
     route = Router.Route('/health', (ExampleController, 'check'))
 
-    with pytest.raises(RouterException, match='route has not compiled'):
+    with pytest.raises(RouterException, match='route has not been compiled'):
         route.match('/health')

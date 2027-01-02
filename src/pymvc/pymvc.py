@@ -4,6 +4,7 @@ import io
 import logging
 import shutil
 import typing
+from abc import ABC, abstractmethod
 from collections import UserDict
 from email.message import Message
 from urllib.parse import parse_qs, unquote_plus, urlsplit
@@ -261,7 +262,7 @@ class HTTPRequest(Request):
 class PyMVCHTTPRequest(HTTPRequest):
     class ParseRequestBodyException(Exception):
         def __init__(self, detail):
-            super().__init__(f'parse of request body failed. {detail=}')
+            super().__init__(f'failed to parse request body. {detail=}')
 
     def __init__(
         self,
@@ -307,7 +308,7 @@ class PyMVCHTTPRequest(HTTPRequest):
         elif content_type is not None and content_type.startswith(
             'multipart/form-data;'
         ):
-            self.__parse_multipart_form_data()
+            self.parseMultipartFormData()
 
     def __parse_form_urlencoded_data(self):
         if not self.__can_process_data():
@@ -331,14 +332,14 @@ class PyMVCHTTPRequest(HTTPRequest):
                     raise TypeError('unexpected RequestDataType')
         except TypeError as e:
             raise PyMVCHTTPRequest.ParseRequestBodyException(
-                'type error has occured'
+                'type error occured'
             ) from e
         except Exception as e:
             raise PyMVCHTTPRequest.ParseRequestBodyException(
                 'unexpected error occured'
             ) from e
 
-    def __parse_multipart_form_data(self):
+    def parseMultipartFormData(self):
         raise NotImplementedError('must override in subclass')
 
     def getSessionCookies(
@@ -593,10 +594,10 @@ class ViewException(Exception):
 
 class RenderException(ViewException):
     def __init__(self, class_name: str):
-        super().__init__(f'render exception occures. class={class_name}')
+        super().__init__(f'render exception occured. class={class_name}')
 
 
-class View(ActionResult):
+class View(ActionResult, ABC):
     def __init__(self, renderer: callable, data: [dict[str, any]]):
         self.__renderer = renderer
         self.__data = data
@@ -616,8 +617,9 @@ class View(ActionResult):
             raise RenderException(self.__class__.__name__) from e
 
     @property
+    @abstractmethod
     def contentType(self) -> str:
-        raise NotImplementedError('must override in subclass')
+        pass
 
 
 class Html(View):
@@ -678,7 +680,7 @@ class CssFile(File):
         return 'text/css'
 
 
-class Middleware:
+class Middleware(ABC):
     class Chain:
         class Unit:
             def __init__(self, middleware=None):
@@ -726,6 +728,7 @@ class Middleware:
 
             return recursive(self.__root.next, req)
 
+    @abstractmethod
     def apply(
         req: PyMVCHTTPRequest,
         forward: typing.Callable[[None], PyMVCHTTPResponse],
@@ -736,7 +739,6 @@ class Middleware:
         ... response handling
         return res
         """
-        raise NotImplementedError('must override in subclass')
 
 
 class HTTPRequestHandlerException(Exception):
@@ -749,13 +751,14 @@ class UnhandledHTTPMethodException(HTTPRequestHandlerException):
         super().__init__(f'unhandled HTTP method. {http_method=}')
 
 
-class InternalHTTPRequestHandler:
+class InternalHTTPRequestHandler(ABC):
     def __init__(self, app: 'PyMVCApplication', http_method: http.HTTPMethod):
         self._app: PyMVCApplication = app
         self._http_method: http.HTTPMethod = http_method
 
+    @abstractmethod
     def __call__(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
-        raise NotImplementedError('must override in subclass')
+        pass
 
     def _select_route(self, req: PyMVCHTTPRequest) -> Router.SelectedRoute:
         return self._app.router.resolve(self._http_method, req.decoded_path)
@@ -1042,7 +1045,7 @@ class PyMVCHTTPHandler:
 
 class PyMVCApplicationException(Exception):
     def __init__(self, detail: str):
-        super().__init__(f'PyMVCApplication exception occures. {detail=}')
+        super().__init__(f'PyMVCApplication exception occured. {detail=}')
 
 
 def _path_mapping(
@@ -1109,7 +1112,11 @@ class DuplicatedPathMappingException(PyMVCApplicationException):
         current_method_name: str,
     ):
         super().__init__(
-            f'duplication of path mapping detected. {http_method=} {path=} class={class_name} prev_method={prev_method_name} current_method={current_method_name}'
+            'duplicate path mapping detected. '
+            f'{http_method=} {path=} '
+            f'class={class_name} '
+            f'prev_method={prev_method_name} '
+            f'current_method={current_method_name}'
         )
 
 
@@ -1177,7 +1184,9 @@ class PyMVCApplication:
 
     class InitializeException(PyMVCApplicationException):
         def __init__(self):
-            super().__init__('initializing PyMVCApplication failed')
+            super().__init__(
+                'error occured during PyMVCApplication initialization'
+            )
 
     def __init__(
         self,
@@ -1238,7 +1247,9 @@ class PyMVCApplication:
             for controller_cls in module.controllers():
                 if not hasattr(controller_cls, '_get_routes'):
                     raise Module.InvalidControllerStatusException(
-                        f"controller class does not be decorated '@controller'. class={controller_cls.__name__}"
+                        'controller class is not decorated with '
+                        "@controller'. "
+                        f'class={controller_cls.__name__}'
                     )
                 routes = controller_cls._get_routes()
                 for http_method, route in routes.items():
@@ -1294,7 +1305,7 @@ class PyMVCApplication:
         clazz = session_manager_cfg.sessionManagerClass
         if not issubclass(clazz, SessionManager):
             raise TypeError(
-                'invalid type. Must be a subclass of SessionManager.'
+                'invalid type. Must be subclass of SessionManager.'
                 f' class={clazz.__name__}'
             )
 

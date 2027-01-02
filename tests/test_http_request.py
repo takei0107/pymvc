@@ -324,7 +324,7 @@ def test_form_urlencoded_body_rejects_unsupported_data_type():
 
     with pytest.raises(
         PyMVCHTTPRequest.ParseRequestBodyException,
-        match='type error has occured',
+        match='type error occured',
     ) as exc_info:
         PyMVCHTTPRequest(
             'http://example.test/form',

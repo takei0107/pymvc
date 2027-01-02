@@ -55,7 +55,7 @@ class Cookie(cookies.SimpleCookie):
             if sys.version_info >= (3, 14):
                 morsel['partitioned'] = partitioned
         except Exception as e:
-            raise CookieException('initialization for Cookie is failed') from e
+            raise CookieException('failed to initialize Cookie class') from e
 
     def getAttrs(self) -> dict[str, str | None]:
         try:
@@ -81,7 +81,7 @@ class Cookie(cookies.SimpleCookie):
             return attrs
 
         except Exception as e:
-            raise CookieException('handling Cookie is failed') from e
+            raise CookieException('error occured while processing Cookie') from e
 
     def toSetCookieHeader(self) -> tuple[str, str, dict[str, str | None]]:
         return ('Set-Cookie', f'{self.__name}={self.__value}', self.getAttrs())

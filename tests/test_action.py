@@ -240,14 +240,10 @@ def test_action_dispatch_wraps_invalid_method_arguments():
 
 
 def test_action_params_base_method_is_not_implemented():
-    with pytest.raises(NotImplementedError):
-        ActionParams().getSupportedArgsObject(Request)
+    with pytest.raises(TypeError, match='abstract class ActionParams'):
+        ActionParams()
 
 
 def test_action_result_base_methods_are_not_implemented():
-    result = ActionResult()
-
-    with pytest.raises(NotImplementedError):
-        result.toReader()
-    with pytest.raises(NotImplementedError):
-        _ = result.contentType
+    with pytest.raises(TypeError, match='abstract class ActionResult'):
+        ActionResult()

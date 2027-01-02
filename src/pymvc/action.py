@@ -1,5 +1,6 @@
 import io
 import typing
+from abc import ABC, abstractmethod
 
 from .dispatcher import DispatcherHolder
 from .router import Router
@@ -22,9 +23,10 @@ class ActionException(Exception):
         super().__init__(detail)
 
 
-class ActionParams:
+class ActionParams(ABC):
+    @abstractmethod
     def getSupportedArgsObject(self, arg_type: type) -> typing.Any:
-        raise NotImplementedError('must override in subclass')
+        pass
 
 
 class Action:
@@ -50,7 +52,8 @@ class Action:
             arg_type: type,
         ):
             super().__init__(
-                f'unsupported arg type of action method. {class_name=} {method_name=} {arg_name=} {arg_type=}'
+                f'unsupported arg type in action method. '
+                f'{class_name=} {method_name=} {arg_name=} {arg_type=}'
             )
 
     def __init__(
@@ -103,13 +106,15 @@ class Action:
         to.update(url_params)
 
 
-class ActionResult:
+class ActionResult(ABC):
+    @abstractmethod
     def toReader(self) -> (io.RawIOBase, int):
-        raise NotImplementedError('must override in subclass')
+        pass
 
     @property
+    @abstractmethod
     def contentType(self) -> str:
-        raise NotImplementedError('must override in subclass')
+        pass
 
 
 class Redirect(ActionResult):
@@ -123,6 +128,13 @@ class Redirect(ActionResult):
 
     def toLocationHeader(self) -> tuple[str, str]:
         return ('Location', self.__location)
+
+    def toReader(self) -> tuple[io.RawIOBase, int]:
+        return io.BytesIO(), 0
+
+    @property
+    def contentType(self) -> str:
+        return ''
 
     @property
     def location(self) -> str:

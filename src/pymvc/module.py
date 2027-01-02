@@ -27,7 +27,8 @@ class ModuleTree:
             from_module_name = from_module.__class__.__name__
             to_module_name = to_module.__class__.__name__
             super().__init__(
-                f'detect circulation of module imports. from={from_module_name} to={to_module_name}'
+                f'circular module import detected. '
+                f'from={from_module_name} to={to_module_name}'
             )
 
     class Node:

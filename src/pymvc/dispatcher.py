@@ -1,4 +1,5 @@
-from typing import Any, Callable, get_type_hints
+from collections.abc import Callable
+from typing import Any, get_type_hints
 
 
 class DispatcherException(Exception):
@@ -9,28 +10,31 @@ class DispatcherException(Exception):
 class MethodNotExistException(DispatcherException):
     def __init__(self, class_name: str, method_name: str):
         super().__init__(
-            f'method does not exist. class={class_name}, method={method_name}'
+            f'method is not exist. class={class_name}, method={method_name}'
         )
 
 
 class NothingReturnTypeHintException(DispatcherException):
     def __init__(self, class_name: str, method_name: str):
         super().__init__(
-            f'method does not have type hint of return type. class={class_name}, method={method_name}'
+            f'method does not have return type annotation. '
+            f'class={class_name}, method={method_name}'
         )
 
 
 class InvalidReturnTypeException(DispatcherException):
     def __init__(self, class_name: str, method_name: str):
         super().__init__(
-            f'return type of method is invalid. class={class_name}, method={method_name}'
+            f'invalid method return type. '
+            f'class={class_name}, method={method_name}'
         )
 
 
 class MethodInvokeException(DispatcherException):
     def __init__(self, class_name: str, method_name: str, cause: Exception):
         super().__init__(
-            f'method invoke failed. class={class_name}, method={method_name}. cause={cause}'
+            f'failed to invoke method. '
+            f'class={class_name}, method={method_name}. cause={cause}'
         )
 
 
@@ -88,7 +92,7 @@ class Dispatcher:
 
 class DispatcherNotRegisteredException(DispatcherException):
     def __init__(self, clazz: type):
-        super().__init__(f'dispatcher for {clazz.__name__} has not registered')
+        super().__init__(f'no dispatcher is registered for {clazz.__name__}')
 
 
 class DispatcherHolder:
@@ -106,4 +110,3 @@ class DispatcherHolder:
             return self.__mapping[clazz]
         except KeyError:
             raise DispatcherNotRegisteredException(clazz)
-

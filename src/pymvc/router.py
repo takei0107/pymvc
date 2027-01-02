@@ -36,7 +36,12 @@ class DuplicatedRouteException(RouterException):
         current_method_name: str,
     ):
         super().__init__(
-            f'duplication of route detected. {http_method=} prev_class={prev_class_name} prev_method={prev_method_name} current_class={current_class_name} current_method={current_method_name}'
+            'duplicate route detected. '
+            f'{http_method=} '
+            f'prev_class={prev_class_name} '
+            f'prev_method={prev_method_name} '
+            f'current_class={current_class_name} '
+            f'current_method={current_method_name}'
         )
 
 
@@ -47,12 +52,12 @@ class InvalidURLParamTypeException(RouterException):
 
 class UnsupportedHTTPMethodException(RouterException):
     def __init__(self, http_method: http.HTTPMethod):
-        super().__init__(f'unsupported HTTP method. {http_method=}')
+        super().__init__(f'unsupported HTTP-Method. {http_method=}')
 
 
 class RouteNotExistException(RouterException):
     def __init__(self, http_method: http.HTTPMethod, path: str):
-        super().__init__(f'route does not exist. {http_method=} {path=}')
+        super().__init__(f'route is not exist. {http_method=} {path=}')
 
 
 class Router:
@@ -136,7 +141,8 @@ class Router:
         ) -> Optional['Router.CompiledRoute.MatchResult']:
             if self.__compiled_route is None:
                 raise RouterException(
-                    f'route has not compiled. class={self.__class__.__name__}'
+                    f'route has not been compiled. '
+                    f'class={self.__class__.__name__}'
                 )
             return self.__compiled_route.fullmatch(req_path)
 
