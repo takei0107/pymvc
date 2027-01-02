@@ -17,6 +17,13 @@ from pymvc import (
     controller,
     get,
 )
+from pymvc.cookie import SameSite
+from pymvc.session import (
+    MemorySessionDriver,
+    SessionConfig,
+    SessionManagerConfig,
+    SingleProcessSessionManager,
+)
 
 
 class AppModule(Module):
@@ -29,6 +36,29 @@ class AppModule(Module):
 
     def controllers(self):
         return self._controllers
+
+
+def make_session_manager_config(driver=None):
+    return SessionManagerConfig(
+        SingleProcessSessionManager, driver or MemorySessionDriver()
+    )
+
+
+def make_session_config(**overrides):
+    values = {
+        'priority': 0,
+        'sess_id_bytes': 12,
+        'sess_timeout_sec': 300,
+        'cookie_name': 'SESSIONID',
+        'cookie_attr_path': '/',
+        'cookie_attr_domain': '',
+        'cookie_attr_max_age': '300',
+        'cookie_attr_samesite': SameSite.LAX,
+        'cookie_attr_secure': True,
+        'cookie_attr_httponly': True,
+    }
+    values.update(overrides)
+    return SessionConfig(**values)
 
 
 @controller('/api')
@@ -55,7 +85,9 @@ def cleanup_application_logger():
 
 def test_application_initializes_its_core_features():
     app = PyMVCApplication(
-        AppModule([ApplicationController]), fw_loglevel=logging.DEBUG
+        AppModule([ApplicationController]),
+        make_session_manager_config(),
+        fw_loglevel=logging.DEBUG,
     )
 
     assert isinstance(app.router, Router)
@@ -68,6 +100,8 @@ def test_application_initializes_its_core_features():
     assert app.logger.level == logging.DEBUG
     assert app.logger.handlers[-1].level == logging.DEBUG
     assert not app.dispatcherHolder.hasRegistered(ApplicationController)
+    default_manager = app.sessionFacade.getSessionManagerByPath('/resource')
+    assert isinstance(default_manager, SingleProcessSessionManager)
 
 
 def test_use_registers_multiple_middlewares_in_order():
@@ -83,13 +117,12 @@ def test_use_registers_multiple_middlewares_in_order():
             events.append(f'{self.name} after')
             return response
 
-    app = PyMVCApplication(AppModule())
+    app = PyMVCApplication(AppModule(), make_session_manager_config())
     app.use(RecordingMiddleware('first'))
     app.use(RecordingMiddleware('second'))
     request = PyMVCHTTPRequest(
         'http://example.test/resource',
         method=http.HTTPMethod.GET,
-        sess_ctx=None,
     )
 
     def finish(_):
@@ -109,7 +142,9 @@ def test_use_registers_multiple_middlewares_in_order():
 
 
 def test_run_prepares_application_and_handles_request():
-    app = PyMVCApplication.run(AppModule([ApplicationController]))
+    app = PyMVCApplication.run(
+        AppModule([ApplicationController]), make_session_manager_config()
+    )
 
     assert isinstance(app, PyMVCApplication)
     assert app.dispatcherHolder.hasRegistered(ApplicationController)
@@ -117,7 +152,6 @@ def test_run_prepares_application_and_handles_request():
     request = PyMVCHTTPRequest(
         'http://example.test/api/ready',
         method=http.HTTPMethod.GET,
-        sess_ctx=None,
     )
     response = app.createPyMVCHTTPHandler().handleRequest(request)
 
@@ -126,12 +160,59 @@ def test_run_prepares_application_and_handles_request():
     assert response.headers.get('Content-Length') == '12'
 
 
+def test_application_builds_session_managers_for_each_session_config():
+    driver = MemorySessionDriver()
+    session_manager_cfg = make_session_manager_config(driver)
+    session_cfgs = [
+        make_session_config(
+            priority=10,
+            cookie_name='APPSESSION',
+            cookie_attr_path='/app',
+        ),
+        make_session_config(
+            priority=0,
+            cookie_name='ADMINSESSION',
+            cookie_attr_path='/admin',
+        ),
+    ]
+
+    app = PyMVCApplication(
+        AppModule(), session_manager_cfg, session_cfgs=session_cfgs
+    )
+
+    app_manager = app.sessionFacade.resolveSessionManager(
+        'APPSESSION', '/app/users'
+    )
+    admin_manager = app.sessionFacade.resolveSessionManager(
+        'ADMINSESSION', '/admin/users'
+    )
+    assert isinstance(app_manager, SingleProcessSessionManager)
+    assert isinstance(admin_manager, SingleProcessSessionManager)
+    assert app_manager is not admin_manager
+    assert app_manager.driver is driver
+    assert admin_manager.driver is driver
+    assert app.sessionFacade.getSessionManagerByPath('/app/users') is app_manager
+    assert app.sessionFacade.getSessionManagerByPath('/admin/users') is admin_manager
+    assert app.sessionFacade.getSessionManagerByPath('/unknown') is None
+
+
+def test_initialization_rejects_non_session_manager_class():
+    session_manager_cfg = SessionManagerConfig(str, MemorySessionDriver())
+
+    with pytest.raises(PyMVCApplication.InitializeException) as exc_info:
+        PyMVCApplication(AppModule(), session_manager_cfg)
+
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
 def test_initialization_failure_raises_initialize_exception():
     class UndecoratedController:
         pass
 
     with pytest.raises(PyMVCApplication.InitializeException) as exc_info:
-        PyMVCApplication(AppModule([UndecoratedController]))
+        PyMVCApplication(
+            AppModule([UndecoratedController]), make_session_manager_config()
+        )
 
     assert isinstance(
         exc_info.value.__cause__, Module.InvalidControllerStatusException
@@ -143,7 +224,7 @@ def test_initialization_failure_wraps_module_import_cycle():
     module._imports.append(module)
 
     with pytest.raises(PyMVCApplication.InitializeException) as exc_info:
-        PyMVCApplication(module)
+        PyMVCApplication(module, make_session_manager_config())
 
     assert isinstance(
         exc_info.value.__cause__,
@@ -162,7 +243,9 @@ def test_run_wraps_prepare_failure_with_application_exception():
         PyMVCApplicationException,
         match=r'PyMVCApplication.run\(\) failed',
     ) as exc_info:
-        PyMVCApplication.run(AppModule([InvalidRouteController]))
+        PyMVCApplication.run(
+            AppModule([InvalidRouteController]), make_session_manager_config()
+        )
 
     assert isinstance(exc_info.value.__cause__, InvalidURLParamTypeException)
 
@@ -175,7 +258,9 @@ def test_run_wraps_initialization_failure_with_application_exception():
         PyMVCApplicationException,
         match=r'PyMVCApplication.run\(\) failed',
     ) as exc_info:
-        PyMVCApplication.run(AppModule([UndecoratedController]))
+        PyMVCApplication.run(
+            AppModule([UndecoratedController]), make_session_manager_config()
+        )
 
     assert isinstance(
         exc_info.value.__cause__, PyMVCApplication.InitializeException

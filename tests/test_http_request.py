@@ -8,6 +8,7 @@ from pymvc import (
     PyMVCHTTPDataType,
     PyMVCHTTPRequest,
 )
+from pymvc.session import UnhandledSessionException
 
 
 class DuplicateHeaders(dict):
@@ -110,7 +111,6 @@ def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
     request = PyMVCHTTPRequest(
         'http://example.test/form?mode=edit#main',
         method=http.HTTPMethod.POST,
-        sess_ctx=None,
         client_address=('198.51.100.7', 8080),
         content_length=0,
     )
@@ -125,6 +125,22 @@ def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
     assert request.get_method() == http.HTTPMethod.POST.name
     assert request.forms is None
     assert request.content_length == 0
+
+
+@pytest.mark.parametrize(
+    'session_operation',
+    ['getSession', 'regenerateSession', 'invalidateSession'],
+)
+def test_session_operations_raise_when_context_is_not_set(session_operation):
+    request = PyMVCHTTPRequest(
+        'http://example.test/resource', method=http.HTTPMethod.GET
+    )
+
+    with pytest.raises(
+        UnhandledSessionException,
+        match='session operation is not permitted',
+    ):
+        getattr(request, session_operation)()
 
 
 @pytest.mark.parametrize(
@@ -146,7 +162,6 @@ def test_form_urlencoded_body_is_parsed_for_supported_data_types(
         data=data_factory(body),
         headers={'Content-Type': 'application/x-www-form-urlencoded'},
         method=http.HTTPMethod.POST,
-        sess_ctx=None,
         content_length=len(body),
     )
 
@@ -170,7 +185,6 @@ def test_form_urlencoded_body_rejects_unsupported_data_type():
             data=body,
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
             method=http.HTTPMethod.POST,
-            sess_ctx=None,
             content_length=len(body),
         )
 
@@ -188,7 +202,6 @@ def test_form_urlencoded_body_rejects_invalid_utf8():
             data=body,
             headers={'Content-Type': 'application/x-www-form-urlencoded'},
             method=http.HTTPMethod.POST,
-            sess_ctx=None,
             content_length=len(body),
         )
 

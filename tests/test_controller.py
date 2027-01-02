@@ -110,7 +110,6 @@ def test_controller_action_params_returns_request_for_base_and_subclass_types():
     request = SpecializedRequest(
         'http://example.test/items',
         method=http.HTTPMethod.GET,
-        sess_ctx=None,
     )
     cookie_holder = CookieHolder()
     action_params = ControllerActionParams(request, Headers(), cookie_holder)
@@ -123,7 +122,6 @@ def test_controller_action_params_returns_headers_for_headers_type():
     request = PyMVCHTTPRequest(
         'http://example.test/items',
         method=http.HTTPMethod.GET,
-        sess_ctx=None,
     )
     headers = Headers()
     cookie_holder = CookieHolder()
@@ -140,7 +138,6 @@ def test_controller_action_params_returns_none_for_unsupported_type(
     request = PyMVCHTTPRequest(
         'http://example.test/items',
         method=http.HTTPMethod.GET,
-        sess_ctx=None,
     )
     action_params = ControllerActionParams(
         request, Headers(), CookieHolder()

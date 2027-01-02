@@ -105,19 +105,25 @@ def make_app(middlewares=(), method_name: str = 'handle'):
     for middleware in middlewares:
         middleware_chain.append(middleware)
 
+    session_manager = object()
+    session_facade = SimpleNamespace(
+        sessionCookieNames=list,
+        getSessionManagerByPath=lambda path: session_manager,
+        resolveSessionManager=lambda name, path: None,
+    )
+
     return SimpleNamespace(
         router=router,
         dispatcherHolder=dispatcher_holder,
         middlewareChain=middleware_chain,
+        sessionFacade=session_facade,
     )
 
 
 def make_request(
     method: http.HTTPMethod = http.HTTPMethod.GET,
 ) -> PyMVCHTTPRequest:
-    return PyMVCHTTPRequest(
-        'http://example.test/resource', method=method, sess_ctx=None
-    )
+    return PyMVCHTTPRequest('http://example.test/resource', method=method)
 
 
 def response_body(response) -> bytes:

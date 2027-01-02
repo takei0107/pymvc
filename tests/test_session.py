@@ -13,7 +13,11 @@ from pymvc.session import (
     SessionConfig,
     SessionContext,
     SessionCookie,
+    SessionFacade,
+    SessionManagerDivider,
     SessionNotExistException,
+    SessionRule,
+    SessionRulePriorities,
     SessionStatus,
     SingleProcessSessionManager,
 )
@@ -21,6 +25,7 @@ from pymvc.session import (
 
 def make_config(**overrides):
     values = {
+        'priority': 0,
         'sess_id_bytes': 12,
         'sess_timeout_sec': 300,
         'cookie_name': 'session_id',
@@ -287,3 +292,107 @@ def test_session_context_flush_failure_combines_with_body_exception():
     assert len(exc_info.value.exceptions) == 2
     assert isinstance(exc_info.value.exceptions[0], ValueError)
     assert isinstance(exc_info.value.exceptions[1], RuntimeError)
+
+
+def test_session_rule_matches_cookie_name_and_path_scope():
+    rule = SessionRule(make_config(cookie_name='AUTH', cookie_attr_path='/app'))
+
+    assert rule.sessionName == 'AUTH'
+    assert rule.sessionPath == '/app'
+    assert rule.match('AUTH', '/app') is True
+    assert rule.match('AUTH', '/app/') is True
+    assert rule.match('AUTH', '/app/users/1') is True
+    assert rule.match('auth', '/app/users/1') is False
+    assert rule.match('AUTH', '/apple') is False
+    assert rule.match('AUTH', '/') is False
+
+
+def test_session_rules_with_same_name_and_path_compare_equal_and_hash_equal():
+    first = SessionRule(make_config(cookie_name='AUTH', cookie_attr_path='/app'))
+    equivalent = SessionRule(
+        make_config(cookie_name='AUTH', cookie_attr_path='/app')
+    )
+    different_name = SessionRule(
+        make_config(cookie_name='OTHER', cookie_attr_path='/app')
+    )
+    different_path = SessionRule(
+        make_config(cookie_name='AUTH', cookie_attr_path='/other')
+    )
+
+    assert first == equivalent
+    assert hash(first) == hash(equivalent)
+    assert first != different_name
+    assert first != different_path
+    assert first != object()
+
+
+def test_session_rule_priorities_returns_first_match_in_ascending_order():
+    low_priority_rule = SessionRule(
+        make_config(priority=20, cookie_name='AUTH', cookie_attr_path='/')
+    )
+    high_priority_rule = SessionRule(
+        make_config(priority=5, cookie_name='AUTH', cookie_attr_path='/app')
+    )
+    priorities = SessionRulePriorities()
+    priorities.setRule(20, low_priority_rule)
+    priorities.setRule(5, high_priority_rule)
+
+    assert priorities.matchAnyFirst('AUTH', '/app/profile') is high_priority_rule
+    assert priorities.matchAnyFirst('AUTH', '/outside') is low_priority_rule
+    assert priorities.matchAnyFirst('OTHER', '/app/profile') is None
+
+
+def test_session_rule_priorities_replaces_rule_at_same_priority():
+    old_rule = SessionRule(make_config(cookie_name='OLD'))
+    new_rule = SessionRule(make_config(cookie_name='NEW'))
+    priorities = SessionRulePriorities()
+    priorities.setRule(0, old_rule)
+    priorities.setRule(0, new_rule)
+
+    assert priorities.matchAnyFirst('OLD', '/') is None
+    assert priorities.matchAnyFirst('NEW', '/') is new_rule
+    assert list(priorities.rules()) == [new_rule]
+
+
+def test_session_manager_divider_resolves_by_equal_rule():
+    rule = SessionRule(make_config(cookie_name='AUTH', cookie_attr_path='/app'))
+    equivalent_rule = SessionRule(
+        make_config(cookie_name='AUTH', cookie_attr_path='/app')
+    )
+    manager = make_manager()
+    divider = SessionManagerDivider()
+    divider.addSessionRuleAndManager(rule, manager)
+
+    assert divider.getSessionManagerByRule(equivalent_rule) is manager
+    assert divider.getSessionManagerByRule(
+        SessionRule(make_config(cookie_name='OTHER'))
+    ) is None
+
+
+def test_session_facade_resolves_session_name_and_path():
+    app_rule = SessionRule(
+        make_config(priority=10, cookie_name='APPSESSID', cookie_attr_path='/app')
+    )
+    admin_rule = SessionRule(
+        make_config(
+            priority=0, cookie_name='ADMINSESSID', cookie_attr_path='/admin'
+        )
+    )
+    app_manager = make_manager()
+    admin_manager = make_manager()
+    priorities = SessionRulePriorities()
+    priorities.setRule(10, app_rule)
+    priorities.setRule(0, admin_rule)
+    divider = SessionManagerDivider()
+    divider.addSessionRuleAndManager(app_rule, app_manager)
+    divider.addSessionRuleAndManager(admin_rule, admin_manager)
+    facade = SessionFacade(priorities, divider)
+
+    assert facade.resolveSessionManager('APPSESSID', '/app/users') is app_manager
+    assert facade.resolveSessionManager('ADMINSESSID', '/admin') is admin_manager
+    assert facade.resolveSessionManager('APPSESSID', '/apple') is None
+    assert facade.resolveSessionManager('UNKNOWN', '/app') is None
+    assert facade.getSessionManagerByPath('/app/settings') is app_manager
+    assert facade.getSessionManagerByPath('/admin/users') is admin_manager
+    assert facade.getSessionManagerByPath('/unknown') is None
+    assert set(facade.sessionCookieNames()) == {'APPSESSID', 'ADMINSESSID'}

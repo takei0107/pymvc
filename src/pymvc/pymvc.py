@@ -19,7 +19,19 @@ from .router import (
     Router,
     UnsupportedHTTPMethodException,
 )
-from .session import Session, SessionConfig, SessionContext
+from .session import (
+    Session,
+    SessionConfig,
+    SessionContext,
+    SessionContextBase,
+    SessionFacade,
+    SessionManager,
+    SessionManagerConfig,
+    SessionManagerDivider,
+    SessionRule,
+    SessionRulePriorities,
+    UnhandledSessionContext,
+)
 
 
 class Utils:
@@ -237,7 +249,6 @@ class PyMVCHTTPRequest(HTTPRequest):
         self,
         url: str,
         method: http.HTTPMethod,
-        sess_ctx: SessionContext,
         data_type: PyMVCHTTPDataType | None = None,
         data=None,
         headers: dict | None = None,
@@ -255,8 +266,8 @@ class PyMVCHTTPRequest(HTTPRequest):
             unverifiable,
             client_address,
         )
-        self.__sess_ctx = sess_ctx
         self.__data_type = data_type
+        self.__sess_ctx = UnhandledSessionContext(None, None)
         self.__content_length = content_length
         self.__forms: dict[str, list[str]] = None
         self.__parse_body()
@@ -328,6 +339,9 @@ class PyMVCHTTPRequest(HTTPRequest):
 
     def invalidateSession(self):
         self.__sess_ctx.invalidateSession()
+
+    def setSessionContext(self, session_ctx: SessionContextBase):
+        self.__sess_ctx = session_ctx
 
 
 class Headers:
@@ -661,20 +675,21 @@ class Middleware:
                     return finish(req)
                 else:
 
-                    def next() -> PyMVCHTTPResponse:
+                    def forward() -> PyMVCHTTPResponse:
                         return recursive(unit.next, req)
 
                     middleware = unit.value
-                    return middleware.apply(req, next)
+                    return middleware.apply(req, forward)
 
             return recursive(self.__root.next, req)
 
     def apply(
-        req: PyMVCHTTPRequest, next: typing.Callable[[None], PyMVCHTTPResponse]
+        req: PyMVCHTTPRequest,
+        forward: typing.Callable[[None], PyMVCHTTPResponse],
     ) -> PyMVCHTTPResponse:
         """
         ... request handling
-        res = next() #
+        res = forward() #
         ... response handling
         return res
         """
@@ -877,16 +892,19 @@ class DELETERequestHandler(InternalHTTPRequestHandler):
 class PyMVCHTTPHandler:
     def __init__(self, app: 'PyMVCApplication'):
         self.__app = app
+        self.__session_cookie_names = (
+            self.__app.sessionFacade.sessionCookieNames()
+        )
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         try:
-            # TODO セッションCookie取得
-            cookie_header_value = req.get_header('cookie')
-            if cookie_header_value is not None:
-                pass
+            params = self.__create_session_context_params(req)
+            session_ctx_class = self.__get_session_context_class(params)
 
-            handler = self.__resolve_internal_handler(req)
-            return self.__app.middlewareChain.sequence(req, handler)
+            with session_ctx_class(*params) as ctx:
+                req.setSessionContext(ctx)
+                handler = self.__resolve_internal_handler(req)
+                return self.__app.middlewareChain.sequence(req, handler)
         except (
             UnhandledHTTPMethodException,
             UnsupportedHTTPMethodException,
@@ -901,9 +919,63 @@ class PyMVCHTTPHandler:
                 'unexpected error occured'
             ) from e
 
+    def __create_session_context_params(
+        self, req: PyMVCHTTPRequest
+    ) -> tuple[SessionManager | None, str | None]:
+        """
+        SessionContextの初期化に必要な、SessionManagerとセッションIDのタプルを返します。
+        Cookieヘッダーが存在しない、かつ、パスにマッチするマネージャーがある場合、そのマネージャーとNoneのタプルを返します。
+        Cookieヘッダーが存在しない、かつ、パスにマッチするマネージャーが無い場合、NoneとNoneのタプルを返します。
+        それ以外の場合、セッション名(Cookieの値)とセッションパス(リクエストパス)にマッチするマネージャーと、セッションIDを返します。
+        もし、セッション名にいずれのマネージャーもマッチしない場合、NoneとNoneのタプルを返します。
+        """
+        cookie_header_value = req.get_header('Cookie')
+        if cookie_header_value is None:
+            manager = self.__app.sessionFacade.getSessionManagerByPath(req.path)
+            if manager is None:
+                return (None, None)
+            return (manager, None)
+
+        session_cookies = self.__get_session_cookies(cookie_header_value)
+
+        session_manager = None
+        for sess_name, sess_id in session_cookies:
+            session_manager = self.__app.sessionFacade.resolveSessionManager(
+                sess_name, req.path
+            )
+            if session_manager is not None:
+                return SessionContext(session_manager, sess_id)
+
+        return (None, None)
+
+    def __get_session_cookies(
+        self, cookie_header_value: str
+    ) -> list[tuple[str, str]]:
+
+        cookies = []
+        name_and_values = cookie_header_value.split('; ')
+        for name_and_value in name_and_values:
+            name, _, value = name_and_value.partition('=')
+            if self.__is_session_cookie_name(name):
+                cookies.append((name, value))
+
+        return cookies
+
+    def __is_session_cookie_name(self, name: str) -> bool:
+        return name in self.__session_cookie_names
+
+    def __get_session_context_class(
+        self, context_params: tuple[SessionManager | None, str | None]
+    ):
+        if context_params == (None, None):
+            return UnhandledSessionContext
+        else:
+            return SessionContext
+
     def __resolve_internal_handler(
         self, req: PyMVCHTTPRequest
     ) -> InternalHTTPRequestHandler:
+        # TODO: RequestHandlerを毎回初期化するのではなく、同じインスタンスを使いまわすことを検討。
         match req.get_method():
             case http.HTTPMethod.GET:
                 return GETRequestHandler(self.__app)
@@ -1028,6 +1100,7 @@ def controller(base_path: str = ''):
     return decorator
 
 
+DEFAULT_SESSION_PRIORITY = 0
 DEFAULT_SESSION_ID_BYTES = 32
 DEFAULT_SESSION_TIMEOUT_SEC = 3600
 DEFAULT_SESSION_COOKIE_NAME = 'SESSIONID'
@@ -1041,6 +1114,7 @@ DEFAULT_SESSION_COOKIE_ATTR_SAMESITE = SameSite.LAX
 
 class PyMVCApplication:
     DEFAULT_SESSION_CONFIG: SessionConfig = SessionConfig(
+        priority=DEFAULT_SESSION_PRIORITY,
         sess_id_bytes=DEFAULT_SESSION_ID_BYTES,
         sess_timeout_sec=DEFAULT_SESSION_TIMEOUT_SEC,
         cookie_name=DEFAULT_SESSION_COOKIE_NAME,
@@ -1059,13 +1133,17 @@ class PyMVCApplication:
     def __init__(
         self,
         module: Module,
+        session_manager_cfg: SessionManagerConfig,
         *,
         session_cfgs: list[SessionConfig] | None = None,
         fw_loglevel: int = logging.INFO,
     ):
         try:
             self.__init_application(
-                module, session_cfgs=session_cfgs, fw_loglevel=fw_loglevel
+                module,
+                session_manager_cfg,
+                session_cfgs=session_cfgs,
+                fw_loglevel=fw_loglevel,
             )
         except Exception as e:
             raise PyMVCApplication.InitializeException() from e
@@ -1073,6 +1151,7 @@ class PyMVCApplication:
     def __init_application(
         self,
         module: Module,
+        session_manager_cfg: SessionManagerConfig,
         *,
         session_cfgs: list[SessionConfig] | None = None,
         fw_loglevel: int = logging.INFO,
@@ -1082,10 +1161,20 @@ class PyMVCApplication:
         self.__middleware_chain = Middleware.Chain()
         self.__logger = self.__create_logger(fw_loglevel)
         self.__dispatcher_holder = DispatcherHolder()
-        self.__session_cfgs = (
+        self.__init_session_facade(session_manager_cfg, session_cfgs)
+
+    def __init_session_facade(
+        self,
+        session_manager_cfg: SessionManagerConfig,
+        session_cfgs: list[SessionConfig] | None = None,
+    ):
+        session_cfgs = (
             session_cfgs
             if session_cfgs is not None
             else [PyMVCApplication.DEFAULT_SESSION_CONFIG]
+        )
+        self.__session_facade = self.__create_session_facade(
+            session_cfgs, session_manager_cfg
         )
 
     def __create_module_tree(self, module: Module) -> ModuleTree:
@@ -1131,6 +1220,37 @@ class PyMVCApplication:
         )
         return logger
 
+    def __create_session_facade(
+        self,
+        session_cfgs: list[SessionConfig],
+        session_manager_cfg: SessionManagerConfig,
+    ) -> SessionRulePriorities:
+        priorities = SessionRulePriorities()
+        divider = SessionManagerDivider()
+        for session_cfg in session_cfgs:
+            rule = SessionRule(session_cfg)
+            priorities.setRule(session_cfg.priority, rule)
+            manager = self.__instantiate_session_manager(
+                session_cfg, session_manager_cfg
+            )
+            divider.addSessionRuleAndManager(rule, manager)
+
+        return SessionFacade(priorities, divider)
+
+    def __instantiate_session_manager(
+        self,
+        session_cfg: SessionConfig,
+        session_manager_cfg: SessionManagerConfig,
+    ) -> SessionManager:
+        clazz = session_manager_cfg.sessionManagerClass
+        if not issubclass(clazz, SessionManager):
+            raise TypeError(
+                'invalid type. Must be a subclass of SessionManager.'
+                f' class={clazz.__name__}'
+            )
+
+        return clazz(session_cfg, session_manager_cfg.sessionDriver)
+
     def __prepare_dispatch_holder(self):
         for routes in self.__router.routes().values():
             for route in routes:
@@ -1154,13 +1274,17 @@ class PyMVCApplication:
     def run(
         cls,
         module: Module,
+        session_manager_cfg: SessionManagerConfig,
         *,
         session_cfgs: list[SessionConfig] | None = None,
         fw_loglevel: int = logging.INFO,
     ) -> 'PyMVCApplication':
         try:
             app = PyMVCApplication(
-                module, session_cfgs=session_cfgs, fw_loglevel=fw_loglevel
+                module,
+                session_manager_cfg,
+                session_cfgs=session_cfgs,
+                fw_loglevel=fw_loglevel,
             )
             app.prepare()
             return app
@@ -1186,8 +1310,8 @@ class PyMVCApplication:
         return self.__dispatcher_holder
 
     @property
-    def sessionConfigs(self) -> list[SessionConfig]:
-        return self.__session_cfgs
+    def sessionFacade(self) -> SessionFacade:
+        return self.__session_facade
 
 
 if __name__ == '__main__':

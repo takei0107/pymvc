@@ -14,6 +14,7 @@
 - `action.py` はControllerのaction呼び出しと、デコレータによる引数注入を扱います。`dispatcher.py` がControllerの生成とメソッド実行を担当します。
 - `module.py` はアプリケーションModuleの木構造を扱い、循環importを検出します。`pymvc.py` はController登録、HTTPリクエスト処理、Middleware、View、Headersをまとめます。
 - `cookie.py` はCookie、CookieBuilder、CookieHolderを提供します。`session.py` はSession、Driver、Manager、SessionContextを提供します。
+- `PyMVCApplication`の初期化と`run()`には`SessionManagerConfig`が必要です。Session設定を省略した場合は既定設定が使われ、複数設定を渡すとSessionFacadeが各設定に対応するManagerを保持します。
 
 ## テスト
 

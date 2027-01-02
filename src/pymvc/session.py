@@ -1,4 +1,5 @@
 import enum
+import traceback
 import typing
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime, timedelta, timezone
@@ -109,6 +110,7 @@ class Session:
 class SessionConfig:
     def __init__(
         self,
+        priority: int,
         sess_id_bytes: int,
         sess_timeout_sec: int,
         *,
@@ -120,6 +122,7 @@ class SessionConfig:
         cookie_attr_secure: bool = True,
         cookie_attr_httponly: bool = True,
     ):
+        self.__priority = priority
         self.__sess_id_bytes = sess_id_bytes
         self.__sess_timeout_sec = sess_timeout_sec
         self.__cookie_name = cookie_name
@@ -129,6 +132,10 @@ class SessionConfig:
         self.__cookie_attr_secure = cookie_attr_secure
         self.__cookie_attr_httponly = cookie_attr_httponly
         self.__cookie_attr_samesite = cookie_attr_samesite
+
+    @property
+    def priority(self) -> int:
+        return self.__priority
 
     @property
     def sess_id_bytes(self) -> int:
@@ -259,6 +266,12 @@ class MemorySessionDriver(SessionDriver):
 
 
 class SessionManager(ABC):
+    """
+    Sessionを管理します。
+    SessionConfigごとにインスタンスが生成されるようにします。
+    SessionConfigごとに管理を分けることで、Cookieのpath属性が書き換えられて不整合なパスに送信された場合でもセッションの取得不可となります。
+    """
+
     def __init__(self, config: SessionConfig, driver: SessionDriver):
         self.__config = config
         self.__driver = driver
@@ -325,12 +338,77 @@ class MultiProcessSessionManager(SessionManager):
     pass
 
 
+class SessionManagerConfig:
+    def __init__(
+        self, session_manager_class: type, session_driver: SessionDriver
+    ):
+        self.__sess_manager_cls = session_manager_class
+        self.__sess_driver = session_driver
+
+    @property
+    def sessionManagerClass(self) -> type:
+        return self.__sess_manager_cls
+
+    @property
+    def sessionDriver(self) -> SessionDriver:
+        return self.__sess_driver
+
+
 class SessionContextException(Exception):
     def __init__(self, detail: str):
         super().__init__(detail)
 
 
-class SessionContext:
+class SessionContextBase(ABC):
+    @abstractmethod
+    def __init__(
+        self, session_manager: SessionManager | None, start_sess_id: str | None
+    ):
+        pass
+
+    @abstractmethod
+    def getSession(self, regenerate: bool = False) -> Session:
+        pass
+
+    @abstractmethod
+    def invalidateSession(self):
+        pass
+
+    @abstractmethod
+    def __enter__(self):
+        pass
+
+    @abstractmethod
+    def __exit__(self, exc_type, exc_value, exc_traceback):
+        pass
+
+
+class UnhandledSessionException(SessionException):
+    def __init__(self, detail: str, note: str | None = None):
+        super().__init__(detail, note)
+
+
+class UnhandledSessionContext(SessionContextBase):
+    def __init__(self, session_manager: None, start_sess_id: None):
+        pass
+
+    def getSession(self, regenerate: bool = False) -> Session:
+        raise UnhandledSessionException('session operation is not permitted')
+
+    def invalidateSession(self):
+        raise UnhandledSessionException('session operation is not permitted')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, exc_traceback):
+        if exc_type is not None:
+            raise traceback.TracebackException(
+                exc_type, exc_value, exc_traceback
+            )
+
+
+class SessionContext(SessionContextBase):
     def __init__(
         self, session_manager: SessionManager, start_sess_id: str | None
     ):
@@ -443,3 +521,124 @@ class SessionContext:
             )
 
         self.__session_manager.removeSession(session.id)
+
+
+class SessionRule:
+    def __init__(self, session_cfg: SessionConfig):
+        self.__cfg = session_cfg
+
+    def match(self, target_session_name: str, request_path: str) -> bool:
+        if not self.__match_session_name(target_session_name):
+            return False
+
+        return self.__match_session_path(request_path)
+
+    def __match_session_name(self, target_session_name: str) -> bool:
+        return target_session_name == self.__cfg.cookie_name
+
+    def __match_session_path(self, request_path: str) -> bool:
+        if request_path == self.__cfg.cookie_attr_path:
+            return True
+
+        def normalized_path(path: str) -> str:
+            return path + '/' if not path.endswith('/') else path
+
+        normalized_sess_path = normalized_path(self.__cfg.cookie_attr_path)
+        normalized_request_path = normalized_path(request_path)
+
+        return normalized_request_path.startswith(normalized_sess_path)
+
+    @property
+    def sessionName(self) -> str:
+        return self.__cfg.cookie_name
+
+    @property
+    def sessionPath(self) -> str:
+        return self.__cfg.cookie_attr_path
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SessionRule):
+            return False
+
+        if other is self:
+            return True
+
+        return (
+            other.sessionName == self.sessionName
+            and other.sessionPath == self.sessionPath
+        )
+
+    def __hash__(self) -> int:
+        return hash(self.__cfg.cookie_name) + hash(self.__cfg.cookie_attr_path)
+
+
+class SessionRulePriorities:
+    def __init__(self):
+        self.__prioriteis: dict[int, SessionRule] = {}
+
+    def setRule(self, priority: int, rule: SessionRule):
+        self.__prioriteis[priority] = rule
+
+    def matchAnyFirst(
+        self, target_session_name: str, request_path: str
+    ) -> SessionRule | None:
+        sorted_keys = sorted(self.__prioriteis.keys())
+
+        for key in sorted_keys:
+            rule = self.__prioriteis[key]
+            if rule.match(target_session_name, request_path):
+                return rule
+
+        return None
+
+    def rules(self) -> list[SessionRule]:
+        return self.__prioriteis.values()
+
+
+class SessionManagerDivider:
+    def __init__(self):
+        self.__managers: dict[SessionRule, SessionManager] = {}
+
+    def addSessionRuleAndManager(
+        self, rule: SessionRule, manager: SessionManager
+    ):
+        self.__managers[rule] = manager
+
+    def getSessionManagerByRule(
+        self, rule: SessionRule
+    ) -> SessionManager | None:
+        return self.__managers.get(rule)
+
+
+class SessionFacade:
+    def __init__(
+        self, priorities: SessionRulePriorities, divider: SessionManagerDivider
+    ):
+        self.__prioriteis = priorities
+        self.__divider = divider
+
+    def resolveSessionManager(
+        self, target_session_name: str, request_path: str
+    ) -> SessionManager | None:
+        rule = self.__prioriteis.matchAnyFirst(
+            target_session_name, request_path
+        )
+
+        if rule is None:
+            return None
+
+        return self.__divider.getSessionManagerByRule(rule)
+
+    def getSessionManagerByPath(
+        self, request_path: str
+    ) -> SessionManager | None:
+        manager = None
+        for cookie_name in self.sessionCookieNames():
+            manager = self.resolveSessionManager(cookie_name, request_path)
+            if manager is not None:
+                return manager
+
+        return None
+
+    def sessionCookieNames(self) -> list[str]:
+        return [rule.sessionName for rule in self.__prioriteis.rules()]
