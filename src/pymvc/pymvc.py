@@ -6,7 +6,7 @@ import shutil
 import typing
 from collections import UserDict
 from email.message import Message
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote_plus, urlsplit
 from urllib.request import Request
 
 from .action import Action, ActionParams, ActionResult, Redirect
@@ -200,13 +200,23 @@ class HTTPRequest(Request):
     def __parse_url(self):
         result = urlsplit(self.get_full_url())
         self.__path = result.path
+        self.__decoded_path = self.__decode_urlencode(self.__path)
         self.__scheme = result.scheme
         self.__query_raw = result.query
         self.__fragment_part = result.fragment
+        self.__decoded_fragment_part = self.__decode_urlencode(
+            self.__fragment_part
+        )
+        self.__parse_queries()
+
+    def __parse_queries(self):
         try:
             self.__queries = parse_qs(self.__query_raw, strict_parsing=True)
         except ValueError as e:
-            raise BadRequestException('urllib.parse_qs failed') from e
+            raise BadRequestException('urllib.parse.parse_qs() failed') from e
+
+    def __decode_urlencode(self, s: str):
+        return unquote_plus(s)
 
     def get_header(self, header_name: str) -> str | None:
         return super().get_header(header_name.capitalize())
@@ -214,6 +224,10 @@ class HTTPRequest(Request):
     @property
     def path(self) -> str:
         return self.__path
+
+    @property
+    def decoded_path(self) -> str:
+        return self.__decoded_path
 
     @property
     def scheme(self) -> str:
@@ -230,6 +244,10 @@ class HTTPRequest(Request):
     @property
     def fragment_part(self) -> str:
         return self.__fragment_part
+
+    @property
+    def decoded_fragment_part(self) -> str:
+        return self.__decoded_fragment_part
 
     @property
     def client_host(self) -> str | None:
@@ -740,7 +758,7 @@ class InternalHTTPRequestHandler:
         raise NotImplementedError('must override in subclass')
 
     def _select_route(self, req: PyMVCHTTPRequest) -> Router.SelectedRoute:
-        return self._app.router.resolve(self._http_method, req.path)
+        return self._app.router.resolve(self._http_method, req.decoded_path)
 
     def getAction(
         self, req: PyMVCHTTPRequest, action_params: ControllerActionParams
@@ -959,7 +977,9 @@ class PyMVCHTTPHandler:
                 self.__session_cookie_names
             )
         ) is None:
-            manager = self.__app.sessionFacade.getSessionManagerByPath(req.path)
+            manager = self.__app.sessionFacade.getSessionManagerByPath(
+                req.decoded_path
+            )
             if manager is None:
                 return (None, None)
             return (manager, None)
@@ -968,7 +988,7 @@ class PyMVCHTTPHandler:
         for sess_name, sess_id in session_cookies:
             session_manager_and_id = (
                 self.__app.sessionFacade.resolveSessionManagerAndID(
-                    sess_name, sess_id, req.path
+                    sess_name, sess_id, req.decoded_path
                 )
             )
             if session_manager_and_id is not None:

@@ -174,6 +174,31 @@ def test_handler_returns_expected_response_without_middleware():
     assert response.headers.get('Content-Length') == '3'
 
 
+def test_handler_uses_decoded_path_for_routing_and_session_manager_lookup():
+    app = make_app()
+    app.router.register(
+        http.HTTPMethod.GET, '/café', (RequestHandlerController, 'handle')
+    )
+    app.router.compileRoutes()
+    resolved_paths = []
+    session_manager = object()
+    app.sessionFacade = SimpleNamespace(
+        sessionCookieNames=list,
+        getSessionManagerByPath=lambda path: resolved_paths.append(path)
+        or session_manager,
+        resolveSessionManagerAndID=lambda name, session_id, path: None,
+    )
+    request = PyMVCHTTPRequest(
+        'http://example.test/caf%C3%A9', method=http.HTTPMethod.GET
+    )
+
+    response = PyMVCHTTPHandler(app).handleRequest(request)
+
+    assert response.code == 200
+    assert response_body(response) == b'GET'
+    assert resolved_paths == ['/café']
+
+
 def test_handler_sets_session_context_on_request(monkeypatch):
     pymvc_module = importlib.import_module('pymvc.pymvc')
     monkeypatch.setattr(pymvc_module, 'SessionContext', RecordingSessionContext)

@@ -51,6 +51,68 @@ def test_http_request_without_query_has_empty_query_properties():
     assert request.client_port is None
 
 
+def test_http_request_decodes_url_encoded_query_parameters():
+    request = HTTPRequest(
+        'https://example.test/search?q=hello%20world&name=%E9%9B%AA&tag=a+b',
+        method=http.HTTPMethod.GET,
+    )
+
+    assert request.query_raw == 'q=hello%20world&name=%E9%9B%AA&tag=a+b'
+    assert request.queries == {
+        'q': ['hello world'],
+        'name': ['雪'],
+        'tag': ['a b'],
+    }
+
+
+def test_http_request_decodes_double_encoded_query_parameter_once():
+    request = HTTPRequest(
+        'https://example.test/search?q=hello%2520world&name=%25E9%259B%25AA',
+        method=http.HTTPMethod.GET,
+    )
+
+    assert request.queries == {
+        'q': ['hello%20world'],
+        'name': ['%E9%9B%AA'],
+    }
+
+
+def test_http_request_keeps_path_and_fragment_url_encoded():
+    request = HTTPRequest(
+        'https://example.test/items/%E9%9B%AA%2520x?mode=edit#section%20one',
+        method=http.HTTPMethod.GET,
+    )
+
+    assert request.path == '/items/%E9%9B%AA%2520x'
+    assert request.fragment_part == 'section%20one'
+
+
+@pytest.mark.parametrize(
+    ('path', 'fragment', 'decoded_path', 'decoded_fragment'),
+    [
+        ('/items/plain-text', 'section-one', '/items/plain-text', 'section-one'),
+        ('/items/%E9%9B%AA%20x', 'section%20one', '/items/雪 x', 'section one'),
+        (
+            '/items/%25E9%259B%25AA%2520x',
+            'section%2520one',
+            '/items/%E9%9B%AA%20x',
+            'section%20one',
+        ),
+    ],
+    ids=['unencoded', 'encoded', 'double-encoded'],
+)
+def test_http_request_decoded_path_and_fragment_accessors(
+    path, fragment, decoded_path, decoded_fragment
+):
+    request = HTTPRequest(
+        f'https://example.test{path}#' + fragment,
+        method=http.HTTPMethod.GET,
+    )
+
+    assert request.decoded_path == decoded_path
+    assert request.decoded_fragment_part == decoded_fragment
+
+
 def test_http_request_get_header_accepts_single_word_header_name():
     request = HTTPRequest(
         'http://example.test/resource',
@@ -115,7 +177,7 @@ def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
         content_length=0,
     )
 
-    assert request.path == '/form'
+    assert request.decoded_path == '/form'
     assert request.scheme == 'http'
     assert request.query_raw == 'mode=edit'
     assert request.queries == {'mode': ['edit']}
@@ -218,6 +280,43 @@ def test_form_urlencoded_body_is_parsed_for_supported_data_types(
         'tag': ['python', 'web'],
     }
     assert request.content_length == len(body)
+
+
+def test_form_urlencoded_body_decodes_percent_encoded_values():
+    body = 'name=Ada%20Lovelace&city=Tokyo+Japan&q=%E6%9D%B1%E4%BA%AC'.encode(
+        'ascii'
+    )
+    request = PyMVCHTTPRequest(
+        'http://example.test/form',
+        data_type=PyMVCHTTPDataType.BYTES,
+        data=body,
+        headers={'Content-Type': 'application/x-www-form-urlencoded'},
+        method=http.HTTPMethod.POST,
+        content_length=len(body),
+    )
+
+    assert request.forms == {
+        'name': ['Ada Lovelace'],
+        'city': ['Tokyo Japan'],
+        'q': ['東京'],
+    }
+
+
+def test_form_urlencoded_body_decodes_double_encoded_values_once():
+    body = b'q=hello%2520world&name=%25E9%259B%25AA'
+    request = PyMVCHTTPRequest(
+        'http://example.test/form',
+        data_type=PyMVCHTTPDataType.BYTES,
+        data=body,
+        headers={'Content-Type': 'application/x-www-form-urlencoded'},
+        method=http.HTTPMethod.POST,
+        content_length=len(body),
+    )
+
+    assert request.forms == {
+        'q': ['hello%20world'],
+        'name': ['%E9%9B%AA'],
+    }
 
 
 def test_form_urlencoded_body_rejects_unsupported_data_type():
