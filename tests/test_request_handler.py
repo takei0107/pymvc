@@ -1,6 +1,8 @@
 import http
+import importlib
 import io
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -83,6 +85,38 @@ class RaisingMiddleware(Middleware):
         raise RuntimeError(f'{self.name} failed')
 
 
+class RecordingSessionContext:
+    instances: ClassVar[list['RecordingSessionContext']] = []
+    exit_exceptions: ClassVar[list[type[Exception] | None]] = []
+
+    def __init__(self, manager, session_id):
+        self.manager = manager
+        self.session_id = session_id
+        type(self).instances.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        type(self).exit_exceptions.append(exc_type)
+        return False
+
+    def getSession(self, regenerate=False):
+        return self
+
+    def invalidateSession(self):
+        pass
+
+
+class SessionObservingMiddleware(Middleware):
+    def __init__(self):
+        self.context = None
+
+    def apply(self, req, next):
+        self.context = req.getSession()
+        return next()
+
+
 def make_app(middlewares=(), method_name: str = 'handle'):
     router = Router()
     for method in (
@@ -138,6 +172,44 @@ def test_handler_returns_expected_response_without_middleware():
     assert response.code == 200
     assert response_body(response) == b'GET'
     assert response.headers.get('Content-Length') == '3'
+
+
+def test_handler_sets_session_context_on_request(monkeypatch):
+    pymvc_module = importlib.import_module('pymvc.pymvc')
+    monkeypatch.setattr(pymvc_module, 'SessionContext', RecordingSessionContext)
+    RecordingSessionContext.instances = []
+    RecordingSessionContext.exit_exceptions = []
+    middleware = SessionObservingMiddleware()
+    app = make_app([middleware])
+    manager = app.sessionFacade.getSessionManagerByPath('/resource')
+
+    response = PyMVCHTTPHandler(app).handleRequest(make_request())
+
+    assert response.code == 200
+    assert len(RecordingSessionContext.instances) == 1
+    context = RecordingSessionContext.instances[0]
+    assert context.manager is manager
+    assert context.session_id is None
+    assert middleware.context is context
+    assert RecordingSessionContext.exit_exceptions == [None]
+
+
+def test_handler_converts_exception_inside_session_context_and_reraises(
+    monkeypatch,
+):
+    pymvc_module = importlib.import_module('pymvc.pymvc')
+    monkeypatch.setattr(pymvc_module, 'SessionContext', RecordingSessionContext)
+    RecordingSessionContext.instances = []
+    RecordingSessionContext.exit_exceptions = []
+    app = make_app([RaisingMiddleware('failure', [])])
+
+    with pytest.raises(InternalServerErrorException) as exc_info:
+        PyMVCHTTPHandler(app).handleRequest(make_request())
+
+    assert exc_info.value.code == 500
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    assert str(exc_info.value.__cause__) == 'failure failed'
+    assert RecordingSessionContext.exit_exceptions == [RuntimeError]
 
 
 def test_handler_returns_expected_response_with_one_middleware():

@@ -1,4 +1,5 @@
 import enum
+import re
 import traceback
 import typing
 from abc import ABC, abstractmethod
@@ -7,9 +8,15 @@ from datetime import UTC, datetime, timedelta, timezone
 from .cookie import Cookie, SameSite
 from .encrypt import generate_random_hex_str
 
+SESSION_ID_PATTERN = re.compile(r'[0-9a-f]+')
+
 
 def generate_session_id(nbytes: 32) -> str:
     return generate_random_hex_str(nbytes)
+
+
+def validate_session_id_pattern(session_id: str) -> bool:
+    return SESSION_ID_PATTERN.fullmatch(session_id) is not None
 
 
 class SessionException(Exception):
@@ -107,6 +114,16 @@ class Session:
         return self.__status
 
 
+class SessionConfigException(SessionException):
+    def __init__(self, detail: str, note: str | None):
+        super().__init__(detail, note)
+
+
+class SessionConfigValidationException(SessionException):
+    def __init__(self, field: str, failure: str):
+        super().__init__(f'validation failed. {field=} {failure=}')
+
+
 class SessionConfig:
     def __init__(
         self,
@@ -132,6 +149,19 @@ class SessionConfig:
         self.__cookie_attr_secure = cookie_attr_secure
         self.__cookie_attr_httponly = cookie_attr_httponly
         self.__cookie_attr_samesite = cookie_attr_samesite
+
+        self.__validate()
+
+    def __validate(self):
+        if self.__cookie_name == '':
+            raise SessionConfigValidationException(
+                'cookie_name', 'cookie_name is empty string'
+            )
+
+        if self.__cookie_attr_path == '':
+            raise SessionConfigValidationException(
+                'cookie_attr_path', 'cookie_attr_path is emyty string'
+            )
 
     @property
     def priority(self) -> int:
@@ -533,6 +563,11 @@ class SessionRule:
 
         return self.__match_session_path(request_path)
 
+    def validateSessionID(self, target_session_id: str) -> bool:
+        return len(target_session_id) == (
+            self.__cfg.sess_id_bytes * 2
+        ) and validate_session_id_pattern(target_session_id)
+
     def __match_session_name(self, target_session_name: str) -> bool:
         return target_session_name == self.__cfg.cookie_name
 
@@ -617,9 +652,18 @@ class SessionFacade:
         self.__prioriteis = priorities
         self.__divider = divider
 
-    def resolveSessionManager(
-        self, target_session_name: str, request_path: str
-    ) -> SessionManager | None:
+    def resolveSessionManagerAndID(
+        self,
+        target_session_name: str,
+        target_session_id: str,
+        request_path: str,
+    ) -> tuple[SessionManager, str | None] | None:
+        """
+        SessionManagerを解決します。
+        セッション名とパスにマッチするSessionManagerがなければNoneを返します。
+        セッション名とパスにマッチするSessionManagerがあったが、セッションIDの形式が不正な場合、SessionManagerとNoneのタプルを返します。
+        それ以外の場合、つまり、セッション名とパスにマッチするSessionManagerがあり、セッションIDの形式が適正な場合、SessionManagerとセッションIDのタプルを返します。
+        """
         rule = self.__prioriteis.matchAnyFirst(
             target_session_name, request_path
         )
@@ -627,16 +671,25 @@ class SessionFacade:
         if rule is None:
             return None
 
-        return self.__divider.getSessionManagerByRule(rule)
+        valid_session_id = target_session_id
+        if not rule.validateSessionID(target_session_id):
+            valid_session_id = None
+
+        manager = self.__divider.getSessionManagerByRule(rule)
+        if manager is None:
+            return None
+
+        return (manager, valid_session_id)
 
     def getSessionManagerByPath(
         self, request_path: str
     ) -> SessionManager | None:
-        manager = None
         for cookie_name in self.sessionCookieNames():
-            manager = self.resolveSessionManager(cookie_name, request_path)
-            if manager is not None:
-                return manager
+            manager_and_id = self.resolveSessionManagerAndID(
+                cookie_name, '', request_path
+            )
+            if manager_and_id is not None:
+                return manager_and_id[0]
 
         return None
 

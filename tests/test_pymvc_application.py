@@ -180,14 +180,19 @@ def test_application_builds_session_managers_for_each_session_config():
         AppModule(), session_manager_cfg, session_cfgs=session_cfgs
     )
 
-    app_manager = app.sessionFacade.resolveSessionManager(
-        'APPSESSION', '/app/users'
+    session_id = '0123456789abcdef01234567'
+    app_manager, app_session_id = app.sessionFacade.resolveSessionManagerAndID(
+        'APPSESSION', session_id, '/app/users'
     )
-    admin_manager = app.sessionFacade.resolveSessionManager(
-        'ADMINSESSION', '/admin/users'
+    admin_manager, admin_session_id = (
+        app.sessionFacade.resolveSessionManagerAndID(
+            'ADMINSESSION', session_id, '/admin/users'
+        )
     )
     assert isinstance(app_manager, SingleProcessSessionManager)
     assert isinstance(admin_manager, SingleProcessSessionManager)
+    assert app_session_id == session_id
+    assert admin_session_id == session_id
     assert app_manager is not admin_manager
     assert app_manager.driver is driver
     assert admin_manager.driver is driver

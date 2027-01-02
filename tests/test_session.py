@@ -11,6 +11,7 @@ from pymvc.session import (
     MemorySessionDriver,
     Session,
     SessionConfig,
+    SessionConfigValidationException,
     SessionContext,
     SessionCookie,
     SessionFacade,
@@ -20,6 +21,8 @@ from pymvc.session import (
     SessionRulePriorities,
     SessionStatus,
     SingleProcessSessionManager,
+    generate_session_id,
+    validate_session_id_pattern,
 )
 
 
@@ -125,6 +128,45 @@ def test_session_config_properties_return_configured_values():
     assert config.cookie_attr_samesite is SameSite.LAX
     assert config.cookie_attr_secure is False
     assert config.cookie_attr_httponly is False
+
+
+@pytest.mark.parametrize('nbytes', [1, 8, 32])
+def test_generated_session_id_matches_supported_pattern(nbytes):
+    session_id = generate_session_id(nbytes)
+
+    assert len(session_id) == nbytes * 2
+    assert validate_session_id_pattern(session_id) is True
+
+
+@pytest.mark.parametrize(
+    ('session_id', 'expected'),
+    [
+        ('012345abcdef', True),
+        ('', False),
+        ('012345ABCDEF', False),
+        ('012345abcdefg', False),
+        ('012345abcde-', False),
+    ],
+)
+def test_validate_session_id_pattern_checks_full_hexadecimal_string(
+    session_id, expected
+):
+    assert validate_session_id_pattern(session_id) is expected
+
+
+@pytest.mark.parametrize(
+    ('field', 'failure'),
+    [
+        ('cookie_name', 'cookie_name is empty string'),
+        ('cookie_attr_path', 'cookie_attr_path is emyty string'),
+    ],
+)
+def test_session_config_rejects_empty_required_cookie_values(field, failure):
+    with pytest.raises(SessionConfigValidationException) as exc_info:
+        make_config(**{field: ''})
+
+    assert f'field={field!r}' in str(exc_info.value)
+    assert f'failure={failure!r}' in str(exc_info.value)
 
 
 def test_session_driver_generates_configured_length_id():
@@ -369,7 +411,24 @@ def test_session_manager_divider_resolves_by_equal_rule():
     ) is None
 
 
-def test_session_facade_resolves_session_name_and_path():
+@pytest.mark.parametrize(
+    ('session_id', 'expected'),
+    [
+        ('0123456789abcdef01234567', True),
+        ('0123456789abcdef0123456g', False),
+        ('0123456789abcdef0123456', False),
+        ('0123456789abcdef012345678', False),
+    ],
+)
+def test_session_rule_validates_id_pattern_and_configured_length(
+    session_id, expected
+):
+    rule = SessionRule(make_config(sess_id_bytes=12))
+
+    assert rule.validateSessionID(session_id) is expected
+
+
+def test_session_facade_resolves_manager_and_validates_session_id():
     app_rule = SessionRule(
         make_config(priority=10, cookie_name='APPSESSID', cookie_attr_path='/app')
     )
@@ -388,10 +447,20 @@ def test_session_facade_resolves_session_name_and_path():
     divider.addSessionRuleAndManager(admin_rule, admin_manager)
     facade = SessionFacade(priorities, divider)
 
-    assert facade.resolveSessionManager('APPSESSID', '/app/users') is app_manager
-    assert facade.resolveSessionManager('ADMINSESSID', '/admin') is admin_manager
-    assert facade.resolveSessionManager('APPSESSID', '/apple') is None
-    assert facade.resolveSessionManager('UNKNOWN', '/app') is None
+    valid_id = '0123456789abcdef01234567'
+    assert facade.resolveSessionManagerAndID(
+        'APPSESSID', valid_id, '/app/users'
+    ) == (app_manager, valid_id)
+    assert facade.resolveSessionManagerAndID(
+        'ADMINSESSID', valid_id, '/admin/users'
+    ) == (admin_manager, valid_id)
+    assert facade.resolveSessionManagerAndID(
+        'APPSESSID', 'invalid-session-id', '/app/users'
+    ) == (app_manager, None)
+    assert facade.resolveSessionManagerAndID(
+        'APPSESSID', valid_id, '/apple'
+    ) is None
+    assert facade.resolveSessionManagerAndID('UNKNOWN', valid_id, '/app') is None
     assert facade.getSessionManagerByPath('/app/settings') is app_manager
     assert facade.getSessionManagerByPath('/admin/users') is admin_manager
     assert facade.getSessionManagerByPath('/unknown') is None
