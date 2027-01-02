@@ -27,6 +27,7 @@ from pymvc import (
     Router,
     args_attributes,
 )
+from pymvc.pymvc import InternalHTTPRequestHandlerMapping
 
 
 class ResponseResult(ActionResult):
@@ -185,6 +186,38 @@ def test_handler_returns_expected_response_without_middleware():
     assert response_body(response) == b'GET'
     assert response.headers.get('Content-Length') == '3'
     assert response.headers.get('Set-Cookie') is None
+
+
+@pytest.mark.parametrize('method', list(http.HTTPMethod))
+def test_internal_http_request_handler_mapping_get_covers_all_http_methods(
+    method,
+):
+    mapping = InternalHTTPRequestHandlerMapping(make_app())
+    expected_handlers = {
+        http.HTTPMethod.GET: GETRequestHandler,
+        http.HTTPMethod.HEAD: HEADRequestHandler,
+        http.HTTPMethod.POST: POSTRequestHandler,
+        http.HTTPMethod.PUT: PUTRequestHandler,
+        http.HTTPMethod.DELETE: DELETERequestHandler,
+    }
+
+    handler = mapping.get(method)
+    if method in expected_handlers:
+        assert isinstance(handler, expected_handlers[method])
+    else:
+        assert handler is None
+
+
+def test_internal_http_request_handler_mapping_contains_all_supported_methods():
+    mapping = InternalHTTPRequestHandlerMapping(make_app())
+
+    assert set(mapping.keys()) == {
+        http.HTTPMethod.GET,
+        http.HTTPMethod.HEAD,
+        http.HTTPMethod.POST,
+        http.HTTPMethod.PUT,
+        http.HTTPMethod.DELETE,
+    }
 
 
 @pytest.mark.parametrize(

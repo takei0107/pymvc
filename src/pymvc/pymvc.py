@@ -932,21 +932,29 @@ class DELETERequestHandler(InternalHTTPRequestHandler):
         return res
 
 
+class InternalHTTPRequestHandlerMapping(UserDict):
+    def __init__(self, app: 'PyMVCApplication'):
+        super().__init__()
+        super().update(
+            {
+                http.HTTPMethod.GET: GETRequestHandler(app),
+                http.HTTPMethod.HEAD: HEADRequestHandler(app),
+                http.HTTPMethod.POST: POSTRequestHandler(app),
+                http.HTTPMethod.PUT: PUTRequestHandler(app),
+                http.HTTPMethod.DELETE: DELETERequestHandler(app),
+            }
+        )
+
+
 class PyMVCHTTPHandler:
     def __init__(self, app: 'PyMVCApplication'):
         self.__app = app
         self.__session_cookie_names = (
             self.__app.sessionFacade.sessionCookieNames()
         )
-        self.__handler_mapping: dict[
-            http.HTTPMethod, InternalHTTPRequestHandler
-        ] = {
-            http.HTTPMethod.GET: GETRequestHandler(self.__app),
-            http.HTTPMethod.HEAD: HEADRequestHandler(self.__app),
-            http.HTTPMethod.POST: POSTRequestHandler(self.__app),
-            http.HTTPMethod.PUT: PUTRequestHandler(self.__app),
-            http.HTTPMethod.DELETE: DELETERequestHandler(self.__app),
-        }
+        self.__handler_mapping: InternalHTTPRequestHandlerMapping = (
+            InternalHTTPRequestHandlerMapping(self.__app)
+        )
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         try:
