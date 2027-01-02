@@ -8,6 +8,8 @@ import pytest
 
 from pymvc import (
     ActionResult,
+    Cookie,
+    CookieBuilder,
     DELETERequestHandler,
     Dispatcher,
     DispatcherHolder,
@@ -107,6 +109,16 @@ class RecordingSessionContext:
     def invalidateSession(self):
         pass
 
+    def issueSessionCookie(self):
+        return None
+
+
+class CookieIssuingSessionContext(RecordingSessionContext):
+    cookie: ClassVar[Cookie | None] = None
+
+    def issueSessionCookie(self):
+        return type(self).cookie
+
 
 class SessionObservingMiddleware(Middleware):
     def __init__(self):
@@ -172,6 +184,45 @@ def test_handler_returns_expected_response_without_middleware():
     assert response.code == 200
     assert response_body(response) == b'GET'
     assert response.headers.get('Content-Length') == '3'
+    assert response.headers.get('Set-Cookie') is None
+
+
+@pytest.mark.parametrize(
+    ('cookie', 'expected_header'),
+    [
+        (
+            CookieBuilder('session_id', 'abc123').build(),
+            'session_id=abc123; secure; httponly',
+        ),
+        (
+            CookieBuilder('session_id', 'xyz789')
+            .path('/account')
+            .domain('example.test')
+            .max_age('300')
+            .secure(False)
+            .httponly(False)
+            .build(),
+            (
+                'session_id=xyz789; path="/account"; '
+                'domain="example.test"; max-age="300"'
+            ),
+        ),
+    ],
+    ids=['secure-and-httponly', 'configured-cookie-attributes'],
+)
+def test_handler_sets_session_cookie_header_with_expected_value_and_attributes(
+    monkeypatch, cookie, expected_header
+):
+    pymvc_module = importlib.import_module('pymvc.pymvc')
+    monkeypatch.setattr(
+        pymvc_module, 'SessionContext', CookieIssuingSessionContext
+    )
+    CookieIssuingSessionContext.cookie = cookie
+    app = make_app()
+
+    response = PyMVCHTTPHandler(app).handleRequest(make_request())
+
+    assert response.headers.get('Set-Cookie') == expected_header
 
 
 def test_handler_uses_decoded_path_for_routing_and_session_manager_lookup():

@@ -58,6 +58,27 @@ def test_cookie_output_returns_expected_set_cookie_header():
     assert cookie.output() == 'Set-Cookie: session=abc123; HttpOnly; Path=/; Secure'
 
 
+def test_cookie_to_set_cookie_header_returns_name_value_and_attributes():
+    cookie = (
+        CookieBuilder('session', 'abc123')
+        .path('/')
+        .domain('example.test')
+        .secure(True)
+        .httponly(False)
+        .build()
+    )
+
+    assert cookie.toSetCookieHeader() == (
+        'Set-Cookie',
+        'session=abc123',
+        {
+            'path': '/',
+            'domain': 'example.test',
+            'secure': None,
+        },
+    )
+
+
 def test_cookie_holder_iterates_over_appended_cookies():
     holder = CookieHolder()
     first = Cookie('first', 'one')

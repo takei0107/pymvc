@@ -83,6 +83,9 @@ class Cookie(cookies.SimpleCookie):
         except Exception as e:
             raise CookieException('handling Cookie is failed') from e
 
+    def toSetCookieHeader(self) -> tuple[str, str, dict[str, str | None]]:
+        return ('Set-Cookie', f'{self.__name}={self.__value}', self.getAttrs())
+
     @property
     def name(self) -> str:
         return self.__name

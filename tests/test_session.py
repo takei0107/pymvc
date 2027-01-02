@@ -251,6 +251,26 @@ def test_session_context_persists_new_session_when_context_exits():
     assert session.getAttribute('user_id') == 42
 
 
+def test_session_context_issues_cookie_for_current_session():
+    manager = make_manager()
+
+    with SessionContext(manager, None) as context:
+        session = context.getSession()
+        cookie = context.issueSessionCookie()
+
+    assert isinstance(cookie, SessionCookie)
+    assert cookie.name == 'session_id'
+    assert cookie.value == session.id
+    assert cookie.getAttrs()['path'] == '/'
+
+
+def test_session_context_returns_none_cookie_without_current_session():
+    manager = make_manager()
+
+    with SessionContext(manager, None) as context:
+        assert context.issueSessionCookie() is None
+
+
 def test_session_context_updates_existing_session_when_context_exits():
     manager = make_manager()
     session = Session('session-1', 300)

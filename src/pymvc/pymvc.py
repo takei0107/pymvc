@@ -947,7 +947,9 @@ class PyMVCHTTPHandler:
             with session_ctx_class(*params) as ctx:
                 req.setSessionContext(ctx)
                 handler = self.__resolve_internal_handler(req)
-                return self.__app.middlewareChain.sequence(req, handler)
+                res = self.__app.middlewareChain.sequence(req, handler)
+                self.__response_set_session_cookie_header(res, ctx)
+                return res
         except (
             UnhandledHTTPMethodException,
             UnsupportedHTTPMethodException,
@@ -1021,6 +1023,13 @@ class PyMVCHTTPHandler:
                 return DELETERequestHandler(self.__app)
             case _:
                 raise UnhandledHTTPMethodException(req.get_method())
+
+    def __response_set_session_cookie_header(
+        self, res: PyMVCHTTPResponse, ctx: SessionContext
+    ):
+        if (session_cookie := ctx.issueSessionCookie()) is not None:
+            header = session_cookie.toSetCookieHeader()
+            res.add_header(header[0], header[1], **header[2])
 
 
 class PyMVCApplicationException(Exception):

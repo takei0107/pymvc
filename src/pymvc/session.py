@@ -412,6 +412,10 @@ class SessionContextBase(ABC):
     def __exit__(self, exc_type, exc_value, exc_traceback):
         pass
 
+    @abstractmethod
+    def issueSessionCookie(self) -> Cookie | None:
+        pass
+
 
 class UnhandledSessionException(SessionException):
     def __init__(self, detail: str, note: str | None = None):
@@ -437,6 +441,9 @@ class UnhandledSessionContext(SessionContextBase):
                 exc_type, exc_value, exc_traceback
             )
 
+    def issueSessionCookie(self) -> Cookie | None:
+        return None
+
 
 class SessionContext(SessionContextBase):
     def __init__(
@@ -445,7 +452,7 @@ class SessionContext(SessionContextBase):
         self.__session_manager: SessionManager = session_manager
         self.__handled_sessions: list[Session] = []
 
-        self.__current_session = None
+        self.__current_session: Session | None = None
         if start_sess_id is not None:
             start_session = self.__session_manager.getSession(start_sess_id)
             if start_session is not None:
@@ -551,6 +558,12 @@ class SessionContext(SessionContextBase):
             )
 
         self.__session_manager.removeSession(session.id)
+
+    def issueSessionCookie(self) -> Cookie | None:
+        if self.__current_session is None:
+            return None
+
+        return self.__session_manager.issueSessionCookie(self.__current_session)
 
 
 class SessionRule:
