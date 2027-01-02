@@ -323,6 +323,31 @@ class PyMVCHTTPRequest(HTTPRequest):
     def __parse_multipart_form_data(self):
         raise NotImplementedError('must override in subclass')
 
+    def getSessionCookies(
+        self, session_cookie_names: list[str]
+    ) -> list[tuple[str, str]] | None:
+        """
+        Cookieヘッダーから、セッションに利用するCookieの名前と値のタプルをリスト形式で返します。
+        Cookieヘッダーが存在しない場合、Noneを返します。
+        名前と値のタプルは、未検証状態で返すので、利用側で検証を実施してください。
+
+        """
+        if (cookie_header_value := self.__getCookieHeaderValue()) is None:
+            return None
+
+        cookies: list[tuple[str, str]] = []
+
+        name_and_values = cookie_header_value.split('; ')
+        for name_and_value in name_and_values:
+            name, _, value = name_and_value.partition('=')
+            if name in session_cookie_names:
+                cookies.append((name, value))
+
+        return cookies
+
+    def __getCookieHeaderValue(self) -> str | None:
+        return self.get_header('Cookie')
+
     @property
     def forms(self) -> dict[str, list[str]] | None:
         return self.__forms

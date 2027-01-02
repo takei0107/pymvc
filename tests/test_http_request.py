@@ -127,6 +127,54 @@ def test_pymvc_http_request_exposes_inherited_properties_and_body_properties():
     assert request.content_length == 0
 
 
+def test_get_session_cookies_returns_none_when_cookie_header_is_missing():
+    request = PyMVCHTTPRequest(
+        'http://example.test/resource', method=http.HTTPMethod.GET
+    )
+
+    assert request.getSessionCookies(['session_id']) is None
+
+
+def test_get_session_cookies_returns_matching_name_value_pairs():
+    request = PyMVCHTTPRequest(
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        headers={
+            'Cookie': 'other=value; session_id=abc123; auth=token; '
+            'session_id=next-id'
+        },
+    )
+
+    assert request.getSessionCookies(['session_id', 'auth']) == [
+        ('session_id', 'abc123'),
+        ('auth', 'token'),
+        ('session_id', 'next-id'),
+    ]
+
+
+@pytest.mark.parametrize(
+    ('cookie_header', 'expected'),
+    [
+        ('session_id=', [('session_id', '')]),
+        ('session_id', [('session_id', '')]),
+        (
+            'session_id=; auth; session_id=abc',
+            [('session_id', ''), ('auth', ''), ('session_id', 'abc')],
+        ),
+    ],
+)
+def test_get_session_cookies_returns_empty_value_when_equals_value_is_missing(
+    cookie_header, expected
+):
+    request = PyMVCHTTPRequest(
+        'http://example.test/resource',
+        method=http.HTTPMethod.GET,
+        headers={'Cookie': cookie_header},
+    )
+
+    assert request.getSessionCookies(['session_id', 'auth']) == expected
+
+
 @pytest.mark.parametrize(
     'session_operation',
     ['getSession', 'regenerateSession', 'invalidateSession'],
