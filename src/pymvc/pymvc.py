@@ -938,6 +938,15 @@ class PyMVCHTTPHandler:
         self.__session_cookie_names = (
             self.__app.sessionFacade.sessionCookieNames()
         )
+        self.__handler_mapping: dict[
+            http.HTTPMethod, InternalHTTPRequestHandler
+        ] = {
+            http.HTTPMethod.GET: GETRequestHandler(self.__app),
+            http.HTTPMethod.HEAD: HEADRequestHandler(self.__app),
+            http.HTTPMethod.POST: POSTRequestHandler(self.__app),
+            http.HTTPMethod.PUT: PUTRequestHandler(self.__app),
+            http.HTTPMethod.DELETE: DELETERequestHandler(self.__app),
+        }
 
     def handleRequest(self, req: PyMVCHTTPRequest) -> PyMVCHTTPResponse:
         try:
@@ -1009,20 +1018,11 @@ class PyMVCHTTPHandler:
     def __resolve_internal_handler(
         self, req: PyMVCHTTPRequest
     ) -> InternalHTTPRequestHandler:
-        # TODO: RequestHandlerを毎回初期化するのではなく、同じインスタンスを使いまわすことを検討。
-        match req.get_method():
-            case http.HTTPMethod.GET:
-                return GETRequestHandler(self.__app)
-            case http.HTTPMethod.HEAD:
-                return HEADRequestHandler(self.__app)
-            case http.HTTPMethod.POST:
-                return POSTRequestHandler(self.__app)
-            case http.HTTPMethod.PUT:
-                return PUTRequestHandler(self.__app)
-            case http.HTTPMethod.DELETE:
-                return DELETERequestHandler(self.__app)
-            case _:
-                raise UnhandledHTTPMethodException(req.get_method())
+        handler = self.__handler_mapping.get(req.get_method())
+        if handler is None:
+            raise UnhandledHTTPMethodException(req.get_method())
+
+        return handler
 
     def __response_set_session_cookie_header(
         self, res: PyMVCHTTPResponse, ctx: SessionContext
