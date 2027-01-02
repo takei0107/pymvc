@@ -951,43 +951,30 @@ class PyMVCHTTPHandler:
         SessionContextの初期化に必要な、SessionManagerとセッションIDのタプルを返します。
         Cookieヘッダーが存在しない、かつ、パスにマッチするマネージャーがある場合、そのマネージャーとNoneのタプルを返します。
         Cookieヘッダーが存在しない、かつ、パスにマッチするマネージャーが無い場合、NoneとNoneのタプルを返します。
-        それ以外の場合、セッション名(Cookieの値)とセッションパス(リクエストパス)にマッチするマネージャーと、セッションIDを返します。
+        それ以外の場合、セッション名(Cookieの値)とセッションパス(リクエストパス)にマッチするマネージャーと、セッションIDを返します。セッションIDの形式が不正な場合、セッションIDにはNoneが返されます。
         もし、セッション名にいずれのマネージャーもマッチしない場合、NoneとNoneのタプルを返します。
         """
-        cookie_header_value = req.get_header('Cookie')
-        if cookie_header_value is None:
+        if (
+            session_cookies := req.getSessionCookies(
+                self.__session_cookie_names
+            )
+        ) is None:
             manager = self.__app.sessionFacade.getSessionManagerByPath(req.path)
             if manager is None:
                 return (None, None)
             return (manager, None)
 
-        session_cookies = self.__get_session_cookies(cookie_header_value)
-
-        session_manager = None
+        session_manager_and_id = None
         for sess_name, sess_id in session_cookies:
-            session_manager = self.__app.sessionFacade.resolveSessionManager(
-                sess_name, req.path
+            session_manager_and_id = (
+                self.__app.sessionFacade.resolveSessionManagerAndID(
+                    sess_name, sess_id, req.path
+                )
             )
-            if session_manager is not None:
-                return SessionContext(session_manager, sess_id)
+            if session_manager_and_id is not None:
+                return session_manager_and_id
 
         return (None, None)
-
-    def __get_session_cookies(
-        self, cookie_header_value: str
-    ) -> list[tuple[str, str]]:
-
-        cookies = []
-        name_and_values = cookie_header_value.split('; ')
-        for name_and_value in name_and_values:
-            name, _, value = name_and_value.partition('=')
-            if self.__is_session_cookie_name(name):
-                cookies.append((name, value))
-
-        return cookies
-
-    def __is_session_cookie_name(self, name: str) -> bool:
-        return name in self.__session_cookie_names
 
     def __get_session_context_class(
         self, context_params: tuple[SessionManager | None, str | None]
